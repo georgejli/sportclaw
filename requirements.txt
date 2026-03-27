@@ -1,0 +1,12 @@
+nflreadpy
+pandas
+numpy
+pyarrow
+polars
+psycopg2-binary
+sqlalchemy
+requests
+appdirs
+anthropic
+fastapi
+uvicorn
