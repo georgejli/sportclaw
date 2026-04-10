@@ -968,3 +968,25 @@ CREATE TABLE data_sync_log (
 );
 
 CREATE INDEX idx_sync_log_source ON data_sync_log(source_name, last_synced_at);
+
+
+-- =============================================================================
+-- QUERY CACHE
+-- Cache query responses for server-side rendering and SEO.
+-- Each unique question gets a URL slug and cached response JSON.
+-- Stale entries (>7 days) are served then regenerated in the background.
+-- =============================================================================
+CREATE TABLE query_cache (
+    id                  SERIAL PRIMARY KEY,
+    slug                VARCHAR(200) NOT NULL UNIQUE,
+    question            TEXT NOT NULL,
+    question_normalized TEXT NOT NULL UNIQUE,    -- lowercase, trimmed, for dedup
+    response_json       JSONB NOT NULL,          -- full QueryResponse payload
+    hit_count           INTEGER NOT NULL DEFAULT 1,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_query_cache_slug ON query_cache(slug);
+CREATE INDEX idx_query_cache_updated ON query_cache(updated_at);
+CREATE INDEX idx_query_cache_hits ON query_cache(hit_count DESC);

@@ -52,7 +52,7 @@ The ingestion pipeline uses a source adapter pattern (`scripts/sources/`) where 
 
 ### Database Schema (`schema.sql`)
 
-22 tables across 3 phases, plus helper views and a sync log table.
+23 tables across 3 phases, plus helper views, a sync log table, and a query cache table.
 
 **Phase 1 — Core (6 tables):**
 - `teams` — 32 NFL teams with branding info. Source: nflreadpy `load_teams()` / ESPN `/nfl/teams`
@@ -84,6 +84,9 @@ The ingestion pipeline uses a source adapter pattern (`scripts/sources/`) where 
 
 **Data sync tracking:**
 - `data_sync_log` — Tracks when each source was last ingested, row counts, errors
+
+**Query cache:**
+- `query_cache` — Cached query responses for SSR/SEO. Keyed by URL slug + normalized question text. JSONB response payload, hit counter, timestamps. Stale threshold: 7 days.
 
 ### Data Sources Doc (`DATA_SOURCES.md`)
 
@@ -183,11 +186,35 @@ Queries that return 0 rows need explicit UI handling. The pipeline skips analysi
 2. **Empty state UI** (`empty-message.tsx`): Soft-styled component (muted border, not destructive red) with "Hmm... no results found" heading, retry button, and Show SQL toggle.
 3. **Backend tracking** (`query_engine.py` + `query_logger.py`): 0-row results now log a `warning` field ("Query returned 0 rows") so they're visible in `--warnings` log viewer output. Previously these were silent successes indistinguishable from real results in logs.
 
+### Query Cache & SSR for SEO
+
+The query cache stores full API responses in Postgres (`query_cache` table) so they can be served instantly and rendered server-side for search engine indexing.
+
+**How it works:**
+1. On `POST /api/query`, the backend checks `query_cache` by normalized question text (lowercase, stripped punctuation).
+2. **Cache hit + fresh (<7 days):** Return cached response immediately. No Claude calls.
+3. **Cache hit + stale (>7 days):** Return cached response immediately, then regenerate in a background thread and update the cache.
+4. **Cache miss:** Run the full pipeline (2 Claude calls), cache the result, return with a `slug` field.
+5. Every cached entry gets a URL-friendly slug. The frontend serves `/q/{slug}` as a server-rendered page with full SEO metadata (title, description, OpenGraph, Twitter cards).
+
+**Key files:**
+- `backend/cache.py` — `QueryCache` class: get/put/list operations, slug generation, background regeneration
+- `backend/main.py` — Cache-aware `/api/query`, plus `GET /api/cache/{slug}` and `GET /api/cache?sort=popular|recent`
+- `frontend/src/app/q/[slug]/page.tsx` — SSR page with `generateMetadata()` for SEO
+- `frontend/src/components/cached-response.tsx` — Client component rendering cached data (analysis + chart + table + SQL toggle)
+- `frontend/src/lib/cache-api.ts` — Server-side fetch helpers for cache endpoints
+
+**Schema:** `query_cache` table with `slug` (unique), `question_normalized` (unique, for dedup), `response_json` (JSONB), `hit_count`, `created_at`, `updated_at`. Slug collisions (different questions, same slug) are handled by appending `-2`, `-3`, etc.
+
+**API endpoints:**
+- `GET /api/cache/{slug}` — Fetch cached response by slug (used by Next.js SSR)
+- `GET /api/cache?sort=popular&limit=50` — List cached queries sorted by hit count or recency (for sitemap/discovery)
+
 ### What We Still Don't Know
 
 - **News ingestion specifics:** Which RSS feeds, how to entity-tag headlines (NER or keyword matching?), how frequently to poll.
 - **Frontend charting decisions:** Initial heuristic-based auto-detection lives in `chart-heuristics.ts` (temporal → line, categorical → bar, always show table). Works for clear cases but needs refinement — may want Claude to suggest chart type for ambiguous queries, or let users toggle chart type.
-- **Cost management:** Two Sonnet calls per query ≈ $0.01-0.02. May need caching for common queries before production.
+- **Cost management:** Two Sonnet calls per query ≈ $0.01-0.02. The query cache mitigates this for repeated questions — cache hits skip Claude entirely.
 - **Play-by-play:** Currently excluded (50K rows × 372 columns per season). Ball Don't Lie API has play-by-play with win probability — planned for Phase 4.
 - **Ball Don't Lie API integration:** $39.99/mo GOAT tier fills the 2025+ advanced stats gap (CPOE, RYOE, separation, time to throw, play-by-play). Deferred to Phase 4. See DATA_SOURCES.md for full endpoint catalog.
 
@@ -365,12 +392,13 @@ sportclaw/
 │   └── loaders/
 │       └── postgres_loader.py # Generic upsert logic for all tables
 ├── backend/
-│   ├── main.py                # FastAPI app (POST /api/query, GET /health, GET /api/debug/*)
+│   ├── main.py                # FastAPI app (POST /api/query, GET /health, GET /api/debug/*, GET /api/cache/*)
 │   ├── query_engine.py        # Two-call pipeline: SQL generation → execution → analysis
+│   ├── cache.py               # Query response cache: slug generation, get/put, background regeneration
 │   ├── query_logger.py        # Structured JSONL query lifecycle logging
 │   ├── log_viewer.py          # CLI tool for browsing query logs
 │   ├── query_repl.py          # Interactive CLI for testing queries
-│   ├── db.py                  # Read-only DB connection with statement timeout
+│   ├── db.py                  # Read-only + writable DB connections
 │   └── prompts/
 │       ├── sql_system.txt     # System prompt: schema DDL + 15 few-shot SQL examples (~9,800 tokens)
 │       └── analysis_system.txt # Analysis prompt for interpreting query results
@@ -380,7 +408,8 @@ sportclaw/
 │   │   ├── app/
 │   │   │   ├── layout.tsx         # Root layout, metadata
 │   │   │   ├── page.tsx           # Entry point → ChatContainer
-│   │   │   └── globals.css        # Tailwind + shadcn theme vars
+│   │   │   ├── globals.css        # Tailwind + shadcn theme vars
+│   │   │   └── q/[slug]/page.tsx  # SSR cached query page with SEO metadata
 │   │   ├── components/
 │   │   │   ├── chat/
 │   │   │   │   ├── chat-container.tsx  # Top-level state: messages[], landing vs chat view
@@ -391,6 +420,7 @@ sportclaw/
 │   │   │   │   ├── loading-message.tsx # Skeleton while waiting (~10-20s)
 │   │   │   │   ├── empty-message.tsx  # 0-row results: "Hmm... no results" + retry + show SQL
 │   │   │   │   └── error-message.tsx   # Error + show SQL + retry
+│   │   │   ├── cached-response.tsx   # Client component for rendering cached query pages
 │   │   │   ├── landing/
 │   │   │   │   ├── landing-hero.tsx    # "Ask me about anything NFL"
 │   │   │   │   └── suggestion-chips.tsx # 4 example questions
@@ -400,6 +430,7 @@ sportclaw/
 │   │   │   └── ui/                # shadcn/ui primitives
 │   │   ├── lib/
 │   │   │   ├── api.ts             # fetchQuery() with 30s timeout
+│   │   │   ├── cache-api.ts       # Server-side cache fetch helpers (SSR)
 │   │   │   ├── chart-heuristics.ts # Auto-detect bar vs line vs none from columns/rows
 │   │   │   ├── format.ts          # Column name + cell value formatting
 │   │   │   └── utils.ts           # shadcn cn() helper

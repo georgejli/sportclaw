@@ -19,6 +19,13 @@ def get_connection():
     return conn
 
 
+def get_writable_connection():
+    """Connection for cache writes. NOT for user-generated SQL."""
+    conn = psycopg2.connect(DATABASE_URL)
+    conn.set_session(autocommit=True)
+    return conn
+
+
 def execute_query(conn, sql: str) -> tuple[list[str], list[tuple]]:
     """Execute a read-only SQL query with a timeout.
 

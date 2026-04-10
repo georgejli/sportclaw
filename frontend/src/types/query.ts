@@ -6,6 +6,8 @@ export interface QueryResponse {
   analysis: string | null;
   warning: string | null;
   error: string | null;
+  cached?: boolean;
+  slug?: string;
 }
 
 export interface ChatMessage {

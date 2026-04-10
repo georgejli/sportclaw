@@ -530,9 +530,13 @@ ORDER BY cs.total_weeks_out DESC
 LIMIT 20;
 
 GAMES MISSED COMPUTATION:
-- NFL regular season: 17 games (2021+), 16 games (2020). Games missed = total - COUNT(DISTINCT game_id) from player_game_stats_full WHERE season_type = 'REG'.
-- Group by player_id + season (no team filter) so traded players' games across both teams combine into one season total.
-- injuries table is 2020-2024 only. For 2025, use games missed from player_game_stats only.
+- To compute "games missed", use: total_team_games_in_season - COUNT(DISTINCT game_id) from player_game_stats_full WHERE season_type = 'REG'.
+- NFL regular season is 17 games (2021+) or 16 games (2020).
+- player_game_stats has a row whenever a player records any stat. For skill positions (QB/RB/WR/TE), this reliably tracks games played.
+- The injuries table (2020-2024 only) has report_status = 'Out' for weeks a player was ruled out. This is the best direct injury signal.
+- For 2025, injuries table has no data. Use games missed from player_game_stats only.
+- Count every season a player appeared in, even if just 1-2 games (a player hurt in week 2 still missed 15 games that season).
+- Group by player_id + season (no team filter) so traded players' games across both teams are combined into a single season total.
 
 Q: "Who are the most injury prone players in the NFL?"
 -- Two-tier response: Tier 1 = all players by raw games missed, Tier 2 = high-performing players by games missed.
@@ -622,6 +626,15 @@ UNION ALL
 (SELECT 'High Performers' AS tier, * FROM tier2)
 LIMIT 40;
 
+INJURY PRONE QUERY GUIDANCE:
+- When user asks "most injury prone" without specifying a tier, return BOTH tiers using the UNION ALL pattern above.
+- When user specifies a position (e.g. "injury prone QBs"), add player_position = 'QB' filter to the player_game_fpts CTE.
+- When user specifies a team, add team_abbr = 'XXX' filter to the player_game_fpts CTE.
+- When user specifies a time range (e.g. "last 3 years"), adjust the generate_series and season filter accordingly.
+- "Games missed" is a proxy for injury — it also captures suspensions and healthy scratches, but for skill positions it's overwhelmingly injury-driven.
+- For 2025 season, fantasy_points_ppr is NULL. The COALESCE fallback computes standard PPR scoring from counting stats.
+- Tier 2 filters to players whose weighted career per-game PPR is above the 75th percentile for their position (computed from players with 8+ games). This captures genuine starters — QB1s, RB1/RB2s, WR1/WR2s, TE1s. A player with 3 elite games before an ACL tear still qualifies if their per-game output was starter-level.
+
 Q: "How do QBs perform after ACL injuries?"
 -- Find QBs with ACL injuries, compare pre-injury season stats to post-return stats.
 -- injuries table is 2020-2024 only. Post-injury = first full season after the injury season.
@@ -683,3 +696,12 @@ FROM pre_stats pre
 JOIN post_stats post ON pre.player_name = post.player_name AND pre.injury_season = post.injury_season
 ORDER BY pre.injury_season DESC
 LIMIT 50;
+
+DATA AVAILABILITY NOTE:
+- 2020-2024: Full stats including passing_epa, rushing_epa, receiving_epa, dakota, target_share, air_yards_share, wopr.
+- 2025: ESPN box score data only. passing_epa, rushing_epa, receiving_epa, dakota, target_share, air_yards_share, wopr are all NULL.
+- When querying EPA or advanced metrics, filter to seasons where data exists (WHERE passing_epa IS NOT NULL) or note the limitation.
+- All counting stats (yards, TDs, attempts, tackles, sacks, etc.) are available for all seasons.
+- snap_counts table has data for 2020-2024 ONLY. No snap data for 2025.
+- injuries table has data for 2020-2024 ONLY. No injury report data for 2025.
+- For "with/without teammate" queries in 2025, approximate by checking if the player had 0 targets in a game (likely inactive), but note this is imperfect.
