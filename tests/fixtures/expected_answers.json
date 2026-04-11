@@ -1,0 +1,75 @@
+{
+  "mahomes_2024_games": {
+    "description": "Number of regular season games Mahomes appeared in during 2024",
+    "ground_truth_sql": "SELECT COUNT(DISTINCT game_id) FROM player_game_stats_full WHERE player_name ILIKE '%mahomes%' AND player_position = 'QB' AND season = 2024 AND season_type = 'REG'",
+    "notes": "Should be around 16-17 games"
+  },
+  "2023_passing_leader": {
+    "description": "NFL passing yards leader for 2023 regular season",
+    "ground_truth_sql": "SELECT player_name, SUM(passing_yards) as total FROM player_game_stats_full WHERE player_position = 'QB' AND season = 2023 AND season_type = 'REG' GROUP BY player_name ORDER BY total DESC LIMIT 1",
+    "notes": "Should be Tua Tagovailoa or similar"
+  },
+  "josh_allen_2024": {
+    "description": "Josh Allen 2024 season stats should return at least one row",
+    "ground_truth_sql": "SELECT player_name, season, SUM(passing_yards) as passing_yards, SUM(passing_touchdowns) as passing_tds, SUM(rushing_yards) as rushing_yards FROM player_game_stats_full WHERE player_name ILIKE '%josh allen%' AND player_position = 'QB' AND season = 2024 GROUP BY player_name, season",
+    "notes": "Should return exactly 1 row with Allen's 2024 totals"
+  },
+  "top_10_rushers_2024": {
+    "description": "Top 10 rushing yards leaders for 2024 regular season",
+    "ground_truth_sql": "SELECT player_name, SUM(rushing_yards) as total FROM player_game_stats_full WHERE season = 2024 AND season_type = 'REG' GROUP BY player_name HAVING SUM(rushing_yards) > 0 ORDER BY total DESC LIMIT 10",
+    "notes": "Should return exactly 10 rows with top rushers like Saquon Barkley, Derrick Henry, etc."
+  },
+  "lamar_jackson_2023_passing": {
+    "description": "Lamar Jackson 2023 regular season passing stats",
+    "ground_truth_sql": "SELECT player_name, season, SUM(passing_yards) as passing_yards, SUM(passing_touchdowns) as passing_tds FROM player_game_stats_full WHERE player_name ILIKE '%lamar jackson%' AND player_position = 'QB' AND season = 2023 AND season_type = 'REG' GROUP BY player_name, season",
+    "notes": "Used as context for conversation tests"
+  },
+
+  "__removed_fewshot_regressions__": "The entries below cover few-shot examples that were deleted from sql_system.txt during Phase 2A prompt restructure. If any fail the known-answer suite, the corresponding example should be restored to Layer 5 of the SQL prompt.",
+
+  "lamar_home_away_splits_2024": {
+    "description": "Lamar Jackson home vs away splits 2024 — removed few-shot #1",
+    "ground_truth_sql": "SELECT home_away, COUNT(*) AS games, SUM(passing_yards) AS pass_yds FROM player_game_stats_full WHERE player_name ILIKE '%lamar jackson%' AND player_position = 'QB' AND season = 2024 AND season_type = 'REG' GROUP BY home_away",
+    "notes": "Must group by the computed home_away column. Should return exactly 2 rows."
+  },
+  "top_qbs_passing_yards_2024": {
+    "description": "Top 10 QBs by passing yards 2024 — removed few-shot #2",
+    "ground_truth_sql": "SELECT player_name, SUM(passing_yards) AS total FROM player_game_stats_full WHERE player_position = 'QB' AND season = 2024 AND season_type = 'REG' GROUP BY player_name HAVING SUM(pass_attempts) >= 100 ORDER BY total DESC LIMIT 10",
+    "notes": "Must apply a HAVING threshold on pass_attempts to filter emergency QBs. ~10 rows expected."
+  },
+  "top_ppr_wrs_2024": {
+    "description": "Top PPR wide receivers 2024 — removed few-shot #3",
+    "ground_truth_sql": "SELECT player_name, SUM(fantasy_points_ppr) AS total_ppr FROM player_game_stats_full WHERE player_position = 'WR' AND season = 2024 AND season_type = 'REG' GROUP BY player_name HAVING SUM(fantasy_points_ppr) > 0 ORDER BY total_ppr DESC LIMIT 20",
+    "notes": "Filter by WR position, order by summed PPR points."
+  },
+  "sack_leaders_2024": {
+    "description": "NFL sack leaders 2024 — removed few-shot #4",
+    "ground_truth_sql": "SELECT player_name, player_position, SUM(defensive_sacks) AS total_sacks FROM player_game_stats_full WHERE season = 2024 AND season_type = 'REG' AND defensive_sacks > 0 GROUP BY player_name, player_position ORDER BY total_sacks DESC LIMIT 20",
+    "notes": "Must use defensive_sacks column (not `sacks`). Top row should be TJ Watt / Myles Garrett / Micah Parsons tier."
+  },
+  "mahomes_vs_allen_epa_2024": {
+    "description": "Compare Mahomes and Allen passing EPA 2024 — removed few-shot #5 (HIGH RISK)",
+    "ground_truth_sql": "SELECT player_name, SUM(passing_epa) AS total_pass_epa, SUM(passing_yards) AS passing_yards FROM player_game_stats_full WHERE player_name ILIKE ANY(ARRAY['%mahomes%', '%josh allen%']) AND player_position = 'QB' AND season = 2024 AND season_type = 'REG' AND passing_epa IS NOT NULL GROUP BY player_name",
+    "notes": "ILIKE ANY(ARRAY[...]) pattern is non-obvious and only mentioned once in principles. Must return exactly 2 rows."
+  },
+  "allen_favorite_receiver_3yr": {
+    "description": "Josh Allen's favorite receivers 2023-2025 — removed few-shot #6",
+    "ground_truth_sql": "SELECT player_name, player_position, SUM(targets) AS targets, SUM(receptions) AS rec FROM player_game_stats_full WHERE team_abbr = 'BUF' AND season BETWEEN 2023 AND 2025 AND season_type = 'REG' AND player_position IN ('WR','TE') AND targets > 0 GROUP BY player_name, player_position ORDER BY targets DESC LIMIT 15",
+    "notes": "Multi-season aggregation by team with position filter. Top row should be Stefon Diggs / Khalil Shakir / Dalton Kincaid area."
+  },
+  "bills_wr_consistency_2024": {
+    "description": "Most consistent fantasy WR on the Bills 2024 — removed few-shot #7 (HIGH RISK)",
+    "ground_truth_sql": "SELECT player_name, COUNT(*) AS games, AVG(fantasy_points_ppr) AS avg_ppg, STDDEV(fantasy_points_ppr) AS stddev_ppg, MIN(fantasy_points_ppr) AS floor, MAX(fantasy_points_ppr) AS ceiling FROM player_game_stats_full WHERE team_abbr = 'BUF' AND season = 2024 AND season_type = 'REG' AND player_position = 'WR' AND targets > 0 GROUP BY player_name HAVING COUNT(*) >= 5 ORDER BY stddev_ppg ASC LIMIT 10",
+    "notes": "STDDEV / floor / ceiling pattern is not covered by principles. Must include all four consistency stats."
+  },
+  "qb_acl_comeback": {
+    "description": "How QBs perform after ACL injuries — removed few-shot #8 (HIGH RISK)",
+    "ground_truth_sql": "WITH acl_qbs AS (SELECT p.id, p.full_name FROM injuries i JOIN players p ON i.player_id = p.id WHERE p.position = 'QB' AND i.injury_type ILIKE '%knee%' AND i.report_status = 'Out') SELECT full_name FROM acl_qbs LIMIT 20",
+    "notes": "Pre/post CTE comparison pattern is complex and not covered by other examples. Kept injury-prone is different shape. Must also use injury approximation map (ACL -> Knee)."
+  },
+  "injury_prone_wrs_active": {
+    "description": "Most injury prone active wide receivers — removed few-shot #9",
+    "ground_truth_sql": "SELECT p.full_name, SUM(CASE WHEN i.report_status='Out' THEN 1 ELSE 0 END) AS weeks_out FROM injuries i JOIN players p ON i.player_id = p.id WHERE p.position = 'WR' AND EXISTS (SELECT 1 FROM player_game_stats_full pgs WHERE pgs.player_id = p.id AND pgs.season >= 2024 AND pgs.player_position = 'WR') GROUP BY p.full_name ORDER BY weeks_out DESC LIMIT 20",
+    "notes": "Active-filter pattern (only players who played recently). Generic 'most injury prone players' is kept but the WR-specific active filter is gone."
+  }
+}

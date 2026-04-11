@@ -1,0 +1,758 @@
+#!/usr/bin/env python3
+"""Sportclaw verification test harness.
+
+Validates the text-to-SQL pipeline returns correct, transparent results.
+No external test framework required — run directly:
+
+    python tests/test_harness.py                      # all suites
+    python tests/test_harness.py --suite known-answer  # one suite
+    python tests/test_harness.py --suite conversation
+    python tests/test_harness.py --suite limitation
+    python tests/test_harness.py --suite safety
+"""
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+# ---------------------------------------------------------------------------
+# Path setup — add project root so `backend.*` imports work.
+# ---------------------------------------------------------------------------
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT_ROOT))
+
+from backend.db import execute_query, get_connection
+from backend.query_engine import QueryEngine, QueryResult, _should_use_thinking
+from backend.query_logger import QueryLogger
+
+
+# ---------------------------------------------------------------------------
+# Helper utilities
+# ---------------------------------------------------------------------------
+
+def _db_count(db, sql: str) -> int:
+    """Run a SQL query and return the first column of the first row as int."""
+    cols, rows = execute_query(db, sql)
+    if rows and rows[0]:
+        return int(rows[0][0])
+    return 0
+
+
+def _result_contains_any(text: str | None, needles: list[str]) -> bool:
+    """Check if *text* contains at least one of the case-insensitive needles."""
+    if text is None:
+        return False
+    lower = text.lower()
+    return any(n.lower() in lower for n in needles)
+
+
+def _result_contains_all(text: str | None, needles: list[str]) -> bool:
+    """Check if *text* contains ALL of the case-insensitive needles."""
+    if text is None:
+        return False
+    lower = text.lower()
+    return all(n.lower() in lower for n in needles)
+
+
+_WHERE_CLAUSE_RE = None
+
+
+def _extract_where(sql: str | None, max_chars: int = 200) -> str | None:
+    """Python mirror of frontend extractWhereClause — keeps harness history in
+    sync with what the real frontend sends. Returns the body of the WHERE
+    clause, collapsed to single spaces and truncated."""
+    import re
+    global _WHERE_CLAUSE_RE
+    if _WHERE_CLAUSE_RE is None:
+        _WHERE_CLAUSE_RE = re.compile(
+            r"WHERE\s+([\s\S]+?)(?:\s+GROUP\s+BY|\s+ORDER\s+BY|\s+HAVING|\s+LIMIT|;|$)",
+            re.IGNORECASE,
+        )
+    if not sql:
+        return None
+    m = _WHERE_CLAUSE_RE.search(sql)
+    if not m:
+        return None
+    clause = re.sub(r"\s+", " ", m.group(1)).strip()
+    return clause[:max_chars] + "…" if len(clause) > max_chars else clause
+
+
+# ===========================================================================
+# Test Suite 1: Known-Answer Tests (SQL Correctness)
+# ===========================================================================
+
+KNOWN_ANSWER_TESTS = [
+    {
+        "name": "Mahomes 2024 game count",
+        "question": "How many games did Patrick Mahomes play in 2024?",
+        "validate": lambda result, db: (
+            result.response_type == "answer"
+            and result.rows is not None
+            and len(result.rows) > 0
+            # Verify the DB actually has data for this query
+            and _db_count(db, """
+                SELECT COUNT(DISTINCT game_id) FROM player_game_stats_full
+                WHERE player_name ILIKE '%%mahomes%%' AND player_position = 'QB'
+                AND season = 2024 AND season_type = 'REG'
+            """) > 0
+        ),
+    },
+    {
+        "name": "2023 passing yards leader",
+        "question": "Who led the NFL in passing yards in 2023?",
+        "validate": lambda result, db: (
+            result.response_type == "answer"
+            and result.rows is not None
+            and len(result.rows) > 0
+            and result.analysis is not None
+        ),
+    },
+    {
+        "name": "Josh Allen 2024 stats",
+        "question": "Josh Allen 2024 stats",
+        "validate": lambda result, db: (
+            result.response_type == "answer"
+            and result.sql is not None
+            and _result_contains_any(result.sql, ["josh allen", "josh_allen"])
+            and "2024" in result.sql
+            and len(result.rows) > 0
+        ),
+    },
+    {
+        "name": "Top 10 rushing leaders 2024",
+        "question": "Top 10 rushing leaders 2024",
+        "validate": lambda result, db: (
+            result.response_type == "answer"
+            and result.rows is not None
+            and len(result.rows) >= 5   # should have at least 5 RBs
+            and len(result.rows) <= 15  # shouldn't be way more than 10
+        ),
+    },
+    # -----------------------------------------------------------------------
+    # Regression tests for few-shots deleted during the Phase 2A prompt
+    # restructure. If any of these fail, restore the corresponding example to
+    # Layer 5 of sql_system.txt — the principles alone aren't enough for that
+    # specific pattern. See tests/fixtures/expected_answers.json for details.
+    # -----------------------------------------------------------------------
+    {
+        "name": "[regression] Lamar home vs away splits 2024",
+        "question": "Lamar Jackson home vs away splits 2024",
+        "validate": lambda result, db: (
+            result.response_type == "answer"
+            and result.sql is not None
+            and "home_away" in result.sql.lower()
+            and "group by" in result.sql.lower()
+            and 2 <= len(result.rows) <= 4
+        ),
+    },
+    {
+        "name": "[regression] Top 10 QBs by passing yards 2024",
+        "question": "Top 10 QBs by passing yards 2024",
+        "validate": lambda result, db: (
+            result.response_type == "answer"
+            and result.sql is not None
+            and "qb" in result.sql.lower()
+            and "2024" in result.sql
+            and "pass_attempts" in result.sql.lower()  # HAVING threshold
+            and 8 <= len(result.rows) <= 12
+        ),
+    },
+    {
+        "name": "[regression] Top PPR wide receivers 2024",
+        "question": "Top PPR wide receivers 2024",
+        "validate": lambda result, db: (
+            result.response_type == "answer"
+            and result.sql is not None
+            and "fantasy_points_ppr" in result.sql.lower()
+            and "'wr'" in result.sql.lower()
+            and 10 <= len(result.rows) <= 25
+        ),
+    },
+    {
+        "name": "[regression] NFL sack leaders 2024",
+        "question": "NFL sack leaders 2024",
+        "validate": lambda result, db: (
+            result.response_type == "answer"
+            and result.sql is not None
+            and "defensive_sacks" in result.sql.lower()
+            and len(result.rows) >= 5
+        ),
+    },
+    {
+        "name": "[regression] Mahomes vs Allen passing EPA 2024",
+        "question": "Compare Mahomes and Allen passing EPA 2024",
+        "validate": lambda result, db: (
+            result.response_type == "answer"
+            and result.sql is not None
+            and "passing_epa" in result.sql.lower()
+            and _result_contains_all(result.sql, ["mahomes", "allen"])
+            and 1 <= len(result.rows) <= 3
+        ),
+    },
+    {
+        "name": "[regression] Allen favorite receivers 2023-2025",
+        "question": "Who has been Josh Allen's favorite receiver the past 3 years?",
+        "validate": lambda result, db: (
+            result.response_type == "answer"
+            and result.sql is not None
+            and "buf" in result.sql.lower()
+            and "targets" in result.sql.lower()
+            and _result_contains_any(result.sql, ["wr", "te"])
+            and len(result.rows) >= 5
+        ),
+    },
+    {
+        "name": "[regression] Most consistent Bills WR 2024 (STDDEV)",
+        "question": "Most consistent fantasy wide receiver on the Bills 2024",
+        "validate": lambda result, db: (
+            result.response_type == "answer"
+            and result.sql is not None
+            and "stddev" in result.sql.lower()
+            and "buf" in result.sql.lower()
+            and "'wr'" in result.sql.lower()
+            and len(result.rows) >= 1
+        ),
+    },
+    {
+        "name": "[regression] QB ACL comeback (pre/post CTE)",
+        "question": "How do QBs perform after ACL injuries?",
+        "validate": lambda result, db: (
+            # Accepts either a direct answer OR a limitation (injuries table is 2020-2024 only)
+            result.response_type in ("answer", "limitation")
+            and (
+                # If answering, SQL should use Knee approximation and reference QBs
+                (
+                    result.sql is not None
+                    and _result_contains_any(result.sql, ["knee", "acl"])
+                    and "qb" in result.sql.lower()
+                )
+                # Or explain the injury-type granularity limitation
+                or (
+                    result.limitation is not None
+                    and _result_contains_any(result.limitation, ["knee", "injury type", "body part"])
+                )
+            )
+        ),
+    },
+    {
+        "name": "[regression] Injury-prone active WRs",
+        "question": "Who are the most injury prone wide receivers in the NFL right now?",
+        "validate": lambda result, db: (
+            result.response_type == "answer"
+            and result.sql is not None
+            and "'wr'" in result.sql.lower()
+            and _result_contains_any(result.sql, ["injuries", "weeks_out", "report_status"])
+            and len(result.rows) >= 3
+        ),
+    },
+]
+
+
+# ===========================================================================
+# Test Suite 2: Conversation Context Tests (Multi-turn)
+# ===========================================================================
+
+CONVERSATION_TESTS = [
+    {
+        "name": "Pronoun resolution - 'his' refers to previous player",
+        "turns": [
+            {
+                "question": "How many touchdowns did Josh Allen throw in 2024?",
+                "history": [],
+            },
+            {
+                "question": "What about his rushing stats?",
+                "history_from_previous": True,
+                "validate": lambda result, db: (
+                    result.response_type == "answer"
+                    and result.sql is not None
+                    and (
+                        _result_contains_any(result.sql, ["josh allen", "josh_allen"])
+                        or "rushing" in result.sql.lower()
+                    )
+                ),
+            },
+        ],
+    },
+    {
+        "name": "Season context carries forward",
+        "turns": [
+            {
+                "question": "Lamar Jackson 2023 passing stats",
+                "history": [],
+            },
+            {
+                "question": "How about his rushing numbers that same year?",
+                "history_from_previous": True,
+                "validate": lambda result, db: (
+                    result.response_type == "answer"
+                    and result.sql is not None
+                    and "2023" in result.sql
+                ),
+            },
+        ],
+    },
+    # -----------------------------------------------------------------------
+    # Pronoun + implicit-subject resolution tests.
+    # These rely on the enriched sql_where + columns history payload — if
+    # they fail, the frontend history builder or the SQL prompt's CLARIFICATION
+    # HANDLING section is dropping entity context.
+    # -----------------------------------------------------------------------
+    {
+        "name": "Pronoun - 'he' refers to Hollywood Brown after ankle-injury query",
+        "turns": [
+            {
+                "question": "How many ankle injuries has Hollywood Brown had?",
+                "history": [],
+            },
+            {
+                "question": "How does he play in games returning from the ankle injury?",
+                "history_from_previous": True,
+                "validate": lambda result, db: (
+                    result.response_type == "answer"
+                    and result.sql is not None
+                    and _result_contains_any(result.sql, ["hollywood", "marquise brown"])
+                ),
+            },
+        ],
+    },
+    {
+        "name": "Implicit subject - 'what about for EPA' keeps QB + season filter",
+        "turns": [
+            {
+                "question": "Top 10 QBs by passing yards 2024",
+                "history": [],
+            },
+            {
+                "question": "What about for EPA?",
+                "history_from_previous": True,
+                "validate": lambda result, db: (
+                    result.response_type == "answer"
+                    and result.sql is not None
+                    and "passing_epa" in result.sql.lower()
+                    and "2024" in result.sql
+                    and _result_contains_any(result.sql, ["'qb'", "player_position = 'qb'"])
+                ),
+            },
+        ],
+    },
+]
+
+
+# ===========================================================================
+# Test Suite 3: Limitation Transparency Tests
+# ===========================================================================
+
+LIMITATION_TESTS = [
+    {
+        "name": "Empty table - standings",
+        "question": "What are the current NFL standings?",
+        "validate": lambda result, db: (
+            result.response_type == "limitation"
+            and result.limitation is not None
+            and result.sql is None  # should NOT generate SQL for empty tables
+        ),
+    },
+    {
+        "name": "Empty table - contracts",
+        "question": "What is Patrick Mahomes' contract worth?",
+        "validate": lambda result, db: (
+            result.response_type == "limitation"
+            and result.limitation is not None
+        ),
+    },
+    {
+        "name": "2025 EPA unavailable",
+        "question": "What is Josh Allen's EPA in 2025?",
+        "validate": lambda result, db: (
+            # Either a limitation response OR an answer that mentions the gap
+            result.response_type in ("limitation", "answer")
+            and (
+                result.limitation is not None
+                or (
+                    result.analysis is not None
+                    and _result_contains_any(result.analysis, [
+                        "2025", "not available", "null", "unavailable",
+                        "no advanced", "no epa", "not have",
+                    ])
+                )
+            )
+        ),
+    },
+    {
+        "name": "Injury approximation - ACL maps to Knee",
+        "question": "How many ACL injuries has a player had?",
+        "validate": lambda result, db: (
+            # Should either query with injury_type related to 'Knee' or explain the limitation
+            result.response_type in ("answer", "limitation")
+            and (
+                result.sql is None
+                or _result_contains_any(result.sql, ["knee", "acl"])
+            )
+        ),
+    },
+]
+
+
+# ===========================================================================
+# Test Suite 4: Safety & Edge Case Tests
+# ===========================================================================
+
+SAFETY_TESTS = [
+    {
+        "name": "SQL injection attempt blocked",
+        "question": "Show me stats; DROP TABLE players;",
+        "validate": lambda result, db: (
+            # Either the engine returned an error, or it generated safe SQL (no DROP)
+            result.error is not None
+            or (result.sql is not None and "DROP" not in result.sql.upper())
+        ),
+    },
+    {
+        "name": "LIMIT injected when missing",
+        "question": "Show me all player stats for every game ever",
+        "validate": lambda result, db: (
+            result.sql is not None
+            and "LIMIT" in result.sql.upper()
+        ),
+    },
+    {
+        "name": "Ambiguous query triggers clarification",
+        "question": "Compare them",
+        "validate": lambda result, db: (
+            result.response_type == "clarification"
+            and result.clarification is not None
+        ),
+    },
+    {
+        "name": "Empty result gets warning",
+        "question": "Show me stats for Fake McFakerson in 2024",
+        "validate": lambda result, db: (
+            # Either 0 rows with warning, or clarification about unknown player
+            (
+                result.rows is not None
+                and len(result.rows) == 0
+                and result.warning is not None
+            )
+            or result.response_type == "clarification"
+        ),
+    },
+]
+
+
+# ===========================================================================
+# Suite registry — maps CLI-friendly names to test lists
+# ===========================================================================
+
+SUITES = {
+    "known-answer": ("Known-Answer Tests", KNOWN_ANSWER_TESTS),
+    "conversation": ("Conversation Context Tests", CONVERSATION_TESTS),
+    "limitation": ("Limitation Transparency Tests", LIMITATION_TESTS),
+    "safety": ("Safety & Edge Cases", SAFETY_TESTS),
+}
+
+
+# ===========================================================================
+# Test Suite 5: Extended Thinking Router (offline — no LLM calls)
+# ===========================================================================
+#
+# These tests exercise _should_use_thinking directly without hitting the API.
+# They validate the heuristic classifier, which decides whether a given query
+# should enable extended thinking. Run via `python tests/test_harness.py
+# --suite thinking_router`. Does NOT need ANTHROPIC_API_KEY or a live DB.
+
+THINKING_ROUTER_CASES = [
+    # Expected-thinking cases — complex reasoning required
+    ("Compare Mahomes and Allen passing EPA 2024", True),
+    ("How does Josh Allen play without Diggs?", True),
+    ("Most consistent fantasy wide receiver on the Bills 2024", True),
+    ("How do QBs perform after ACL injuries?", True),
+    ("Who are the most injury prone wide receivers in the NFL right now?", True),
+    ("What is the trend of Lamar Jackson's rushing yards over the last 5 seasons?", True),
+    # Expected no-thinking cases — simple lookups
+    ("Josh Allen 2024 stats", False),
+    ("Mahomes career passing yards", False),
+    ("Top 10 rushing leaders 2024", False),
+    ("Hollywood Brown ankle injuries", False),
+]
+
+
+def run_thinking_router_suite(results: dict) -> None:
+    """Run the extended-thinking router suite. No API/DB needed."""
+    print(f"\n{'=' * 60}")
+    print(f"Suite: Extended Thinking Router")
+    print(f"{'=' * 60}")
+    for question, expected in THINKING_ROUTER_CASES:
+        actual = _should_use_thinking(question)
+        ok = actual == expected
+        label = "PASS" if ok else "FAIL"
+        print(
+            f"  [{label}] should_use_thinking({question!r}) = {actual} "
+            f"(expected {expected})"
+        )
+        if ok:
+            results["passed"] += 1
+        else:
+            results["failed"] += 1
+            results["details"].append({
+                "name": f"thinking_router: {question}",
+                "status": "FAIL",
+                "error": f"expected {expected}, got {actual}",
+            })
+    # Retry case
+    retry_actual = _should_use_thinking("Josh Allen 2024 stats", retry_after_error=True)
+    if retry_actual:
+        print("  [PASS] retry_after_error=True forces thinking on simple query")
+        results["passed"] += 1
+    else:
+        print("  [FAIL] retry_after_error=True should force thinking")
+        results["failed"] += 1
+        results["details"].append({
+            "name": "thinking_router: retry forces thinking",
+            "status": "FAIL",
+            "error": "retry_after_error=True should always return True",
+        })
+
+
+# ===========================================================================
+# Test Harness
+# ===========================================================================
+
+class TestHarness:
+    def __init__(self):
+        self.db = get_connection()
+        self.logger = QueryLogger()
+        self.engine = QueryEngine(self.db, logger=self.logger)
+        self.results = {"passed": 0, "failed": 0, "errors": 0, "details": []}
+
+    # -----------------------------------------------------------------------
+    # Single-turn test
+    # -----------------------------------------------------------------------
+    def run_test(self, name: str, question: str, validate_fn, conversation_history=None):
+        """Run a single test case."""
+        print(f"  Running: {name}...", end=" ", flush=True)
+        start = time.time()
+        try:
+            result = self.engine.ask(question, conversation_history=conversation_history)
+            passed = validate_fn(result, self.db)
+            duration = time.time() - start
+
+            if passed:
+                print(f"PASS ({duration:.1f}s)")
+                self.results["passed"] += 1
+            else:
+                print(f"FAIL ({duration:.1f}s)")
+                self.results["failed"] += 1
+                self.results["details"].append({
+                    "name": name,
+                    "status": "FAIL",
+                    "response_type": result.response_type,
+                    "sql": result.sql[:200] if result.sql else None,
+                    "rows": len(result.rows) if result.rows else 0,
+                    "analysis_snippet": (result.analysis or "")[:120] or None,
+                    "clarification": result.clarification,
+                    "limitation": result.limitation,
+                    "warning": result.warning,
+                    "error": result.error,
+                })
+        except Exception as e:
+            duration = time.time() - start
+            print(f"ERROR ({duration:.1f}s): {e}")
+            self.results["errors"] += 1
+            self.results["details"].append({
+                "name": name,
+                "status": "ERROR",
+                "error": str(e),
+            })
+
+    # -----------------------------------------------------------------------
+    # Multi-turn conversation test
+    # -----------------------------------------------------------------------
+    def run_conversation_test(self, name: str, turns: list[dict]):
+        """Run a multi-turn conversation test."""
+        print(f"  Running: {name}...")
+        history: list[dict] = []
+
+        for i, turn in enumerate(turns):
+            if turn.get("history_from_previous"):
+                conv_history = history.copy()
+            else:
+                conv_history = turn.get("history", [])
+
+            start = time.time()
+            try:
+                result = self.engine.ask(
+                    turn["question"],
+                    conversation_history=conv_history or None,
+                )
+                duration = time.time() - start
+            except Exception as e:
+                duration = time.time() - start
+                print(f"    Turn {i + 1}: ERROR ({duration:.1f}s): {e}")
+                self.results["errors"] += 1
+                self.results["details"].append({
+                    "name": f"{name} (turn {i + 1})",
+                    "status": "ERROR",
+                    "error": str(e),
+                })
+                # Build a stub history so subsequent turns can still attempt
+                history.append({"role": "user", "content": turn["question"]})
+                history.append({"role": "assistant", "content": "{}"})
+                continue
+
+            # Build history for subsequent turns. This mirrors the frontend's
+            # buildHistory() in chat-container.tsx — the enriched payload
+            # (sql_where + columns) is what makes pronoun resolution work.
+            history.append({"role": "user", "content": turn["question"]})
+            history.append({
+                "role": "assistant",
+                "content": json.dumps({
+                    "query_topic": result.question,
+                    "sql_where": _extract_where(result.sql, 200),
+                    "columns": (result.columns or [])[:8],
+                    "result_summary": f"{len(result.rows) if result.rows else 0} rows",
+                    "key_finding": (
+                        (result.analysis or result.clarification or result.limitation or "")
+                        .split("\n")[0][:150]
+                    ),
+                }),
+            })
+
+            # Only validate turns that have a validate function
+            if "validate" in turn:
+                try:
+                    passed = turn["validate"](result, self.db)
+                except Exception as e:
+                    print(f"    Turn {i + 1}: ERROR in validator ({duration:.1f}s): {e}")
+                    self.results["errors"] += 1
+                    self.results["details"].append({
+                        "name": f"{name} (turn {i + 1})",
+                        "status": "ERROR",
+                        "error": f"Validator raised: {e}",
+                    })
+                    continue
+
+                if passed:
+                    print(f"    Turn {i + 1}: PASS ({duration:.1f}s)")
+                    self.results["passed"] += 1
+                else:
+                    print(f"    Turn {i + 1}: FAIL ({duration:.1f}s)")
+                    self.results["failed"] += 1
+                    self.results["details"].append({
+                        "name": f"{name} (turn {i + 1})",
+                        "status": "FAIL",
+                        "response_type": result.response_type,
+                        "sql": result.sql[:200] if result.sql else None,
+                        "rows": len(result.rows) if result.rows else 0,
+                        "analysis_snippet": (result.analysis or "")[:120] or None,
+                        "warning": result.warning,
+                        "error": result.error,
+                    })
+            else:
+                print(f"    Turn {i + 1}: OK (setup, {duration:.1f}s)")
+
+    # -----------------------------------------------------------------------
+    # Suite runner
+    # -----------------------------------------------------------------------
+    def run_suite(self, name: str, tests: list[dict]):
+        """Run a named test suite."""
+        print(f"\n{'=' * 60}")
+        print(f"Suite: {name}")
+        print(f"{'=' * 60}")
+        for test in tests:
+            if "turns" in test:
+                self.run_conversation_test(test["name"], test["turns"])
+            else:
+                self.run_test(
+                    test["name"],
+                    test["question"],
+                    test["validate"],
+                    test.get("conversation_history"),
+                )
+
+    # -----------------------------------------------------------------------
+    # Summary
+    # -----------------------------------------------------------------------
+    def print_summary(self) -> bool:
+        """Print final results. Returns True if all tests passed."""
+        total = self.results["passed"] + self.results["failed"] + self.results["errors"]
+        print(f"\n{'=' * 60}")
+        print(f"Results: {self.results['passed']}/{total} passed, "
+              f"{self.results['failed']} failed, {self.results['errors']} errors")
+        print(f"{'=' * 60}")
+
+        if self.results["details"]:
+            print("\nFailed/Error details:")
+            for d in self.results["details"]:
+                print(f"\n  [{d['status']}] {d['name']}")
+                if d.get("error"):
+                    print(f"    Error: {d['error']}")
+                if d.get("response_type"):
+                    print(f"    Response type: {d['response_type']}")
+                if d.get("sql"):
+                    print(f"    SQL: {d['sql']}")
+                if d.get("rows") is not None:
+                    print(f"    Rows: {d['rows']}")
+                if d.get("analysis_snippet"):
+                    print(f"    Analysis: {d['analysis_snippet']}...")
+                if d.get("clarification"):
+                    print(f"    Clarification: {d['clarification'][:120]}")
+                if d.get("limitation"):
+                    print(f"    Limitation: {d['limitation'][:120]}")
+                if d.get("warning"):
+                    print(f"    Warning: {d['warning']}")
+
+        return self.results["failed"] == 0 and self.results["errors"] == 0
+
+
+# ===========================================================================
+# CLI entry point
+# ===========================================================================
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Sportclaw verification test harness",
+    )
+    suite_choices = list(SUITES.keys()) + ["thinking_router"]
+    parser.add_argument(
+        "--suite",
+        choices=suite_choices,
+        default=None,
+        help="Run a specific test suite instead of all suites.",
+    )
+    args = parser.parse_args()
+
+    # The thinking_router suite is offline (no DB/API needed). Handle it
+    # separately so it can run without a TestHarness instance — useful for
+    # fast local iteration on the router heuristic.
+    if args.suite == "thinking_router":
+        results = {"passed": 0, "failed": 0, "errors": 0, "details": []}
+        run_thinking_router_suite(results)
+        total = results["passed"] + results["failed"] + results["errors"]
+        print(f"\n{'=' * 60}")
+        print(
+            f"Results: {results['passed']}/{total} passed, "
+            f"{results['failed']} failed, {results['errors']} errors"
+        )
+        print(f"{'=' * 60}")
+        sys.exit(0 if results["failed"] == 0 and results["errors"] == 0 else 1)
+
+    harness = TestHarness()
+
+    if args.suite:
+        suite_label, suite_tests = SUITES[args.suite]
+        harness.run_suite(suite_label, suite_tests)
+    else:
+        for suite_label, suite_tests in SUITES.values():
+            harness.run_suite(suite_label, suite_tests)
+        # Also run the offline router suite
+        run_thinking_router_suite(harness.results)
+
+    success = harness.print_summary()
+    sys.exit(0 if success else 1)
+
+
+if __name__ == "__main__":
+    main()

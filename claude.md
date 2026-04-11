@@ -27,8 +27,8 @@ A natural language interface over a unified NFL data layer — stats, advanced m
 Four layers:
 1. **Ingestion** — Two-tier sourcing: nflreadpy for historical (2020-2024), ESPN hidden API for current season (2025+)
 2. **Storage** — Normalized Postgres schema with self-documenting column names optimized for LLM SQL generation
-3. **Intelligence** — User query → Claude generates SQL → execute → Claude interprets results with context
-4. **Interface** — Next.js frontend: ChatGPT-style chat interface with AI analysis, data tables, and auto-detected charts (Nivo)
+3. **Intelligence** — User query (+ lean conversation history) → router decides whether to use extended thinking → Claude generates SQL, a clarification, or a limitation notice → execute → Claude analyzes results, emits chart descriptors, and self-checks the output
+4. **Interface** — Next.js frontend: ChatGPT-style chat interface with analysis, LLM-directed charts (Nivo), data tables, and dedicated states for clarifications, limitations, empty results, and errors
 
 ## Data Sourcing Strategy
 
@@ -116,15 +116,39 @@ Maps every table to its exact nfl_data_py function call, explains ID mapping str
 
 ### Phase 2 — "Context Layer" (Weeks 3-4)
 - [x] Ingest Phase 2 tables (injuries, advanced stats, snap counts, NGS, depth charts) — done for 2020-2024 via nflverse
-- [ ] Upgrade intelligence layer to multi-source agent: Claude decides which tables to query, synthesizes across stats + injuries + news
 - [ ] Build news ingestion (ESPN RSS, beat reporter feeds)
 - [ ] "How did X play after injury Y" queries work end-to-end
+
+### Phase 2A — "Conversational Intelligence" (shipped)
+- [x] Verification harness (`tests/test_harness.py`) with 4 suites: known-answer, conversation, limitation, safety
+- [x] Frontend-driven conversation history passed into SQL generation (stateless backend, 6-message cap, token-budgeted)
+- [x] History payload includes `sql_where` + `columns` so pronouns and "that stat" follow-ups resolve deterministically
+- [x] Clarification mechanism: SQL generator can return `CLARIFICATION: …` instead of SQL
+- [x] Limitation mechanism: `LIMITATION: …` sentinel for empty-table and unavailable-data requests
+- [x] Injury approximation map in system prompt (ACL→Knee, labrum→Shoulder, Lisfranc→Foot, etc.)
+- [x] System prompt restructured into 5 numbered layers (Output Rules → Schema → Principles → Limitations → Few-Shot)
+- [x] Empty-table guardrails in Layer 4 of the SQL prompt
+- [x] Default `LIMIT 500` injection in `_validate_sql`
+- [x] Analysis self-check via `[SELF_CHECK: OK|CONCERN: …]` tag
+- [x] Per-session rate limiting (20 queries / 10 min, in-memory)
+- [x] Extended thinking router: deterministic heuristic gates `thinking={"type": "enabled"}` on complex queries only
+
+### Phase 2B — "Rich Visualization" (shipped)
+- [x] LLM-directed chart selection via `[CHARTS]…[/CHARTS]` JSON block in analysis output
+- [x] Multi-chart per response (`response.charts: ChartDescriptor[]`)
+- [x] New Nivo chart types: pie (`@nivo/pie`), scatter (`@nivo/scatterplot`), stacked bar (via `@nivo/bar` with `groupMode="stacked"`)
+- [x] `buildChartFromDescriptor()` in `chart-heuristics.ts` with heuristic fallback when descriptors are absent
+- [x] `ChartType = "bar" | "stacked_bar" | "line" | "pie" | "scatter" | "none"` — `stacked_bar` is preserved end-to-end through the descriptor → config → renderer path
+- [ ] Separate `explanation` field on responses (distinct from `analysis` prose). Current schema has `thinking / analysis / charts` — no short-caption layer. Defer until a concrete UI need surfaces.
+
+**stacked_bar gotcha.** Two earlier bugs stacked on each other and made `stacked_bar` unreachable: (1) `buildChartFromDescriptor` collapsed `stacked_bar` → `bar` before the renderer saw it, and (2) the bar renderer picked `groupMode` based on `valueColumns.length` rather than intent (`length > 1` → `grouped`, otherwise `stacked`). Fix: preserve the descriptor type in [chart-heuristics.ts](frontend/src/lib/chart-heuristics.ts), then branch on `config.type === "stacked_bar"` in [data-chart.tsx](frontend/src/components/data/data-chart.tsx) to force `groupMode="stacked"`. Plain `bar` with multiple value columns still renders grouped.
 
 ### Phase 3 — "The Dashboard" (Weeks 5-8)
 - [ ] Player profile pages with auto-generated scouting reports
 - [ ] Side-by-side player comparison mode
 - [ ] Fantasy schedule analysis ("easiest remaining schedule by opposing pass defense EPA")
 - [ ] Anomaly detection alerts ("Mahomes EPA dropped 30% over 3 weeks")
+- [ ] **Chart descriptions (fourth output layer).** Today the response has `thinking / analysis / charts`. Each chart descriptor has an optional `title?` but nothing more. Add a `description?: string` field to `ChartDescriptor` so Claude emits a 1-sentence caption per chart ("Stacked weekly injury counts for the 2024 Bills offense, grouped by body part"). Render the description as a muted subtitle under the title in [data-chart.tsx](frontend/src/components/data/data-chart.tsx). Update the analysis prompt's `[CHARTS]` schema to include `description` in the example JSON. Keep both fields optional so existing cached responses don't break. Rationale: title alone tells the reader *what* the chart is; description tells them *why it matters* and what to look at first. This is distinct from the body `analysis` prose — the description is chart-scoped and rendered inline with the chart, not above it.
 
 ### Phase 4 — "Multi-sport + Community + Advanced 2025 Data" (Months 2-3)
 - [ ] Integrate Ball Don't Lie API ($39.99/mo GOAT tier) for 2025+ advanced stats (CPOE, RYOE, separation, play-by-play)
@@ -136,9 +160,19 @@ Maps every table to its exact nfl_data_py function call, explains ID mapping str
 
 ### Text-to-SQL Pipeline Architecture
 
-The query engine uses a **two-call pipeline**: (1) Claude Sonnet generates SQL from the system prompt + user question, (2) executes against Postgres, (3) Claude Sonnet analyzes the results. This separation works well — SQL generation needs a focused schema-heavy prompt, analysis needs the actual data. On SQL error, the engine retries once by sending the error back to Claude to fix.
+The query engine uses a **two-call pipeline**: (1) Claude Sonnet generates SQL (or a clarification / limitation sentinel) from the system prompt + user question + conversation history, (2) executes against Postgres, (3) Claude Sonnet analyzes the results and emits chart descriptors + a self-check tag. On SQL error, the engine retries once with extended thinking forced on, sending the error back to Claude to fix.
 
-The system prompt (`backend/prompts/sql_system.txt`, ~9,800 tokens) contains trimmed schema DDL + 15 few-shot examples covering: basic stats, splits, divisional rivals, defense rankings, fantasy, consistency, receiver rankings, with/without teammate, and injury history. The few-shot examples are the highest-leverage part — without them, Claude generates plausible but wrong SQL for complex queries. A backup of the pre-compaction prompt is at `backend/prompts/sql_system.txt.bak` (17 examples, ~11,100 tokens) for rollback if needed.
+The system prompt ([`backend/prompts/sql_system.txt`](backend/prompts/sql_system.txt), ~24.6 KB / ~6,100 tokens) is structured into **5 numbered layers**:
+
+1. **Layer 1 — Output Rules.** PostgreSQL dialect, SELECT/WITH only, default `season_type = 'REG'`, and the CLARIFICATION / LIMITATION sentinel protocol (see "Response Types" below).
+2. **Layer 2 — Schema Reference.** Trimmed DDL for the primary `player_game_stats_full` view plus teams, players, games, snap_counts, injuries, and the `team_season_defense` view. Each table has a `-- DATA AVAILABILITY:` annotation flagging 2020-2024-only tables and the NULL columns for 2025.
+3. **Layer 3 — Query Principles.** Nine general rules: CTE pattern, ILIKE name matching, NULL / COALESCE handling, position-relative benchmarks, season awareness, games-counting formula, fantasy-points fallback for 2025, REG-season default, HAVING for minimum sample sizes.
+4. **Layer 4 — Data Limitations.** Explicit empty-table list (`standings`, `team_game_stats`, `team_season_stats`, `espn_qbr`, `news_items`, `contracts`, `trades`) and the injury approximation map (ACL → Knee, labrum → Shoulder, etc.).
+5. **Layer 5 — Few-Shot Examples.** Reduced to ~9 patterns that can't be taught via principles alone: basic season stats, game splits, divisional rivals, defense rankings, without-teammate, without-WR1, two-tier injury-prone, games missed computation.
+
+**Why 5 layers beats "lots of examples":** Claude can handle novel queries by applying principles rather than pattern-matching. The trade-off is that some specific patterns (STDDEV consistency, `ILIKE ANY`, pre/post CTE) were deleted — these are regression-tested in `tests/test_harness.py`'s `known-answer` suite. Any test failure triggers a restore of that specific few-shot. See the comment at the top of Layer 5 in `sql_system.txt` for which examples are load-bearing and should not be deleted.
+
+The analysis prompt ([`backend/prompts/analysis_system.txt`](backend/prompts/analysis_system.txt)) is a 4-part structured output: analysis prose → optional limitation note → optional `[CHARTS]…[/CHARTS]` JSON block → mandatory `[SELF_CHECK: OK | CONCERN: …]` tag. The engine regex-strips the CHARTS and SELF_CHECK tags out of the user-visible text. See "Chart System" and "Analysis Self-Check" below.
 
 ### Key Query Patterns Solved
 
@@ -148,6 +182,187 @@ The system prompt (`backend/prompts/sql_system.txt`, ~9,800 tokens) contains tri
 - **Without WR1 (generic):** Multi-CTE: find WR1 per season by total targets, cross-reference snap_counts for games they missed.
 - **Injury prone (two-tier):** Tier 1 = all players ranked by raw games missed (no game minimum per season — captures early-season injuries). Tier 2 = high-performing players (weighted career per-game PPR in top 25% of position, benchmarked from 8+ game players) ranked by games missed. Combined via UNION ALL with a `tier` column. Uses COALESCE on fantasy_points_ppr for 2025 data. 2+ seasons required.
 - **Fantasy consistency:** `STDDEV(fantasy_points_ppr)` with min/max for floor/ceiling analysis.
+
+### Response Types: answer / clarification / limitation
+
+The query engine has three response paths, not one. `QueryResult.response_type` is `"answer" | "clarification" | "limitation"`, and the frontend routes each to a different component.
+
+**Sentinel protocol.** The SQL prompt (Layer 1) instructs Claude to emit plain SQL for normal queries, or one of two sentinels instead:
+
+- `CLARIFICATION: <question>` — when the user's question is genuinely ambiguous and conversation history doesn't resolve it. Example: "compare them" with no prior subject, "what's the usual amount" with no stat specified.
+- `LIMITATION: <explanation + what we can offer>` — when the question requires data from an empty table (`standings`, `news_items`, etc.) or unavailable columns (2025 EPA). The explanation must describe the gap AND offer an alternative.
+
+**Backend routing** ([backend/query_engine.py](backend/query_engine.py) `ask()`). After `_generate_sql`, the engine inspects the returned text:
+
+```python
+if result.sql.startswith("CLARIFICATION:"):
+    result.response_type = "clarification"
+    result.clarification = result.sql[len("CLARIFICATION:"):].strip()
+    result.sql = None
+    return result
+if result.sql.startswith("LIMITATION:"):
+    result.response_type = "limitation"
+    result.limitation = result.sql[len("LIMITATION:"):].strip()
+    result.sql = None
+    return result
+```
+
+Short-circuiting here means clarifications and limitations skip SQL execution AND the analysis call — single Claude call, ~2s response instead of ~15s.
+
+**Frontend routing** ([frontend/src/components/chat/message-list.tsx](frontend/src/components/chat/message-list.tsx)). Seven-priority chain per message:
+
+1. `user` → `UserMessage`
+2. `isLoading` → `LoadingMessage`
+3. `response.error` → `ErrorMessage` (with Show SQL toggle)
+4. `response_type === "clarification"` → `ClarificationMessage` (prompt-styled, no chart/table)
+5. `response_type === "limitation"` → `LimitationMessage` (amber border, explains the gap)
+6. `response.analysis == null && response.rows.length == 0` → `EmptyMessage` (0-row fallback)
+7. Otherwise → `AssistantMessage` (analysis + charts + table)
+
+Answer responses with a non-null `limitation` field render the limitation as an inline amber note inside `AssistantMessage` — for cases like "2025 data is missing EPA, showing counting stats only" where the query succeeded but the user should know what's missing.
+
+### Conversation History (Multi-Turn Follow-Ups)
+
+Before Phase 2A, the backend was stateless and every question was independent — "how does *he* play after the ankle injury" resolved "he" to every player. Phase 2A adds conversation history. Two design constraints:
+
+1. **Stateless backend.** No session store, no DB table, no TTL cleanup. The frontend owns conversation state and threads it into each request. Page refresh intentionally resets the conversation. A future "permalink to this thread" feature can be built on top of `query_cache`.
+2. **Lean token budget.** The SQL system prompt is ~6,100 tokens. Reserve ~4,000 tokens for history — roughly 3 user + 3 assistant messages. Past that, older turns get dropped from the array in the frontend.
+
+**Frontend builds the payload** ([frontend/src/components/chat/chat-container.tsx](frontend/src/components/chat/chat-container.tsx) `buildHistory`):
+
+```ts
+{
+  query_topic: response.question,
+  sql_where:   extractWhereClause(response.sql),   // e.g. "player_name ILIKE '%hollywood brown%' AND season_type = 'REG'"
+  columns:     response.columns.slice(0, 8),        // first 8 column names
+  result_summary: `${rows.length} rows`,
+  key_finding:    analysis.split("\n")[0].slice(0, 150),
+}
+```
+
+User turns pass through as-is. Assistant turns are serialized to a JSON string and sent under `role: "assistant"`. The backend takes the last 6 messages verbatim and prepends them to the SQL-generation messages array ([backend/query_engine.py](backend/query_engine.py) `_generate_sql`).
+
+**Why `sql_where` is the load-bearing field.** Pronouns ("he", "they", "that stat") and ellipsis ("what about EPA?") resolve against named entities in the previous SQL's WHERE clause, not against the analysis prose. The WHERE clause is *structured and normalized* — `player_name ILIKE '%hollywood brown%'` is unambiguous, whereas "Hollywood Brown had 4 ankle injuries" requires entity extraction. Adding `sql_where` costs ~50-200 chars per turn but makes follow-ups deterministically correct.
+
+**System prompt instruction** (Layer 1, CLARIFICATION HANDLING section): when conversation history is present, Claude is instructed to prefer entities from the prior turn's `sql_where` over any entities in `key_finding` text. If history contains enough context, generate SQL normally — don't ask for clarification.
+
+**Cache gate.** When `conversation_history` is non-empty, the `query_cache` is bypassed entirely (neither read nor written). Follow-ups are session-specific and would poison the cache — standalone first-turn queries still cache normally, preserving the SSR/SEO path.
+
+**Logging.** The multi-turn messages array is passed to `ctx.record_llm_call(..., messages=messages, ...)` by `_generate_sql`, so `python -m backend.log_viewer --prompts --id <query_id>` automatically shows the full prior-turn context for any follow-up query.
+
+### Extended Thinking Router
+
+Anthropic's extended thinking API accepts `thinking={"type": "enabled", "budget_tokens": N}` on `messages.create` and returns a `ThinkingBlock` before the text block. It's powerful but adds latency and cost, so we only enable it for queries that actually benefit.
+
+**Deterministic heuristic router** ([backend/query_engine.py](backend/query_engine.py) `_should_use_thinking`). No extra LLM call. Returns `True` when **any** of:
+
+1. Retry after SQL execution error — the model already failed once, so reasoning budget is cheap insurance.
+2. Counterfactual or multi-step phrasing: `without`, `compare`, `vs`, `versus`, `before and after`, `how does`, `why does`, `trend`, `most consistent`, `most injury prone`, `comeback`, `after injury`, `excluding`, `other than`, `besides`.
+3. Multi-entity question: two or more conjunctions in a question longer than 10 words.
+4. Long question: more than 140 characters (proxy for decomposition work).
+
+**Feature flag.** Gated on `ENABLE_EXTENDED_THINKING=1` env var. Default off so we can roll back without reverting code. When enabled, the router output drives a per-request decision — short lookup queries still run in the fast path.
+
+**Budget.** `THINKING_BUDGET = 2048` tokens (min is 1024). `max_tokens` becomes `MAX_SQL_TOKENS + THINKING_BUDGET` on thinking-enabled calls so the text response still gets its full budget.
+
+**Block ordering.** Thinking blocks come first in `response.content`, before text blocks. The extraction loop in `_generate_sql` handles ordering safely and stores `thinking_text` onto `result.thinking`. The frontend's "Show thinking" toggle in [assistant-message.tsx](frontend/src/components/chat/assistant-message.tsx) renders it inside a muted bordered block.
+
+**Caching compatibility.** Prompt caching still works with thinking enabled as long as the system prompt is identical between calls. The cached 6,100-token SQL system prompt is unaffected.
+
+**When to turn it off.** If latency budget becomes tight, set `ENABLE_EXTENDED_THINKING=0`. The router keeps working but never fires. If thinking tokens start blowing up the per-query cost (visible in `query_logger` via `thinking_tokens` field), narrow the complex_markers list or raise the length thresholds.
+
+### Data Limitations & Injury Approximation
+
+Transparent limitation over silent NULL is a core principle. Two mechanisms:
+
+**Empty-table guardrails.** Layer 4 of the SQL system prompt lists tables that have schema but no data: `standings`, `team_game_stats`, `team_season_stats`, `espn_qbr`, `news_items`, `news_entity_tags`, `contracts`, `trades`. When the user's question requires any of these, Claude emits `LIMITATION: …` instead of SQL, explaining what's unavailable and what can be offered instead (e.g., "We don't have current standings — I can show you team win/loss records computed from games table if that helps").
+
+**Injury approximation map.** The `injuries.injury_type` column stores body-part labels (`Ankle`, `Knee`, `Concussion`, `Shoulder`, `Hamstring`, `Foot`, etc.), not specific diagnoses (`ACL`, `MCL`, `labrum`, `Lisfranc`). Layer 4 of the SQL prompt provides a mapping:
+
+```
+ACL, MCL, PCL, meniscus     → query WHERE injury_type = 'Knee'
+Labrum, AC joint, rotator   → query WHERE injury_type = 'Shoulder'
+Lisfranc, 5th metatarsal    → query WHERE injury_type = 'Foot'
+High/low ankle sprain       → query WHERE injury_type = 'Ankle'
+Concussion, Hamstring       → exact match (we have these directly)
+```
+
+When Claude uses an approximation, the analysis step appends an inline limitation note: "Our injury data classifies by body part rather than specific diagnosis. These results include all Knee injuries, not just ACL." That text lands in `response.limitation` alongside `response_type: "answer"` and renders as an amber note above the data table.
+
+### Chart System
+
+Charts are LLM-directed, with heuristic detection as fallback.
+
+**Primary path: LLM emits chart descriptors.** The analysis prompt instructs Claude to append a `[CHARTS]…[/CHARTS]` JSON block whenever a chart would add value. The engine regex-parses it in `_analyze_results` and stores the parsed array on `result.charts`:
+
+```json
+[
+  {"type": "bar", "title": "Season passing yards", "labelColumn": "player_name", "valueColumns": ["total_passing_yards"]}
+]
+```
+
+**Supported types:** `bar | stacked_bar | line | pie | scatter | none`. Chart type guidelines live in [analysis_system.txt](backend/prompts/analysis_system.txt):
+
+- **bar** — categorical comparisons (players, teams), 2–20 items
+- **stacked_bar** — multi-category breakdowns (injury types by season)
+- **line** — temporal trends (by season/week/game_date), 2–30 points
+- **pie** — share/distribution, 2–8 slices
+- **scatter** — correlation analysis (EPA vs win%), 5+ points
+- Omit the CHARTS block for single-row results, >30 rows, or no clear pattern
+
+**Frontend rendering** ([frontend/src/components/chat/assistant-message.tsx](frontend/src/components/chat/assistant-message.tsx)). For each descriptor, call `buildChartFromDescriptor(descriptor, columns, rows)` in [chart-heuristics.ts](frontend/src/lib/chart-heuristics.ts). That helper:
+
+1. Validates that `labelColumn` and at least one `valueColumn` exist in the result set
+2. Shapes the data for the specific chart type (pie → `{id, label, value}`; scatter → `[{id: "data", data: [{x, y}]}]`; line with multi-series → groups by a detected categorical column)
+3. Returns a `ChartConfig` ready to render, or `null` if validation fails
+
+**Fallback path.** If `response.charts` is empty or every descriptor fails validation, the component calls the original heuristic `detectChartConfig` as a safety net. The heuristic path only ever produces bar or line charts, so LLM-directed is the only way to get pie/scatter/stacked.
+
+**Multiple charts per response.** `response.charts` is an array, and `AssistantMessage` maps over the built configs, rendering each as a `<DataChart>`. Useful for comparison queries where a bar + line view tells the story better than either alone.
+
+### Analysis Self-Check
+
+Every analysis response must end with `[SELF_CHECK: OK]` or `[SELF_CHECK: CONCERN: <brief description>]`. The analysis prompt tells Claude to flag a concern when:
+
+- Row count seems inconsistent with the question (asked about 2 players, got 15 rows)
+- Columns don't match what was asked (asked about TDs, only yards columns present)
+- Data is implausible (WR with 5000 receiving yards in one season)
+- SQL appears to answer a different question than asked
+
+`_analyze_results` in [query_engine.py](backend/query_engine.py) regex-extracts the concern text, strips the tag from the visible prose, and stores it on `result.warning`. The existing `--warnings` log viewer flag surfaces it alongside 0-row warnings. Users don't see the tag directly, but concerns show up in debugging and could later drive an "inconsistency detected, retry?" UI prompt.
+
+### Safety & Rate Limiting
+
+**`LIMIT 500` injection.** [_validate_sql](backend/query_engine.py) now actually injects `LIMIT 500` when the generated SQL omits it, instead of the old behavior of "letting it slide." Validator signature changed from `-> str | None` to `-> tuple[str | None, str]` so callers can receive the possibly-modified SQL. Multi-turn sessions can trigger unbounded `SELECT *` queries — this is a safety net, not a feature.
+
+**Per-session rate limiting.** [backend/main.py](backend/main.py) `RateLimiter` — in-memory `defaultdict[session_id, list[timestamp]]`, 20 requests per 10-minute window, default. Returns a clean error response if exceeded (not an HTTP error, so the frontend can render it naturally). Frontend generates a `session_id` on mount via `crypto.randomUUID()` and threads it with every request.
+
+**Caveats.**
+- In-memory → resets on backend restart, won't survive horizontal scaling. Fine for single-instance Railway/Fly deploy. Upgrade to Redis when we need more than one backend process.
+- `session_id` is client-generated and not authenticated. A determined adversary can spam by rotating session IDs. The limit is meant to protect against honest-mistake runaway costs, not hostile traffic — add Cloudflare or a proper API gateway for that.
+
+### Verification Harness
+
+[`tests/test_harness.py`](tests/test_harness.py) is a pytest-free verification harness — run it directly with `python tests/test_harness.py`. It exercises the full query engine end-to-end against the local Postgres database and validates both SQL correctness and conversational behavior.
+
+**Four suites:**
+
+1. **`known-answer`** — SQL correctness. Each case pairs a natural-language question with a ground-truth SQL + expected row count / column set / sanity-check assertion. If the engine's generated SQL produces inconsistent results, the test fails. This is where the removed few-shot regressions are caught — any deleted example gets a corresponding known-answer case.
+2. **`conversation`** — Multi-turn follow-ups. Runs sequences of 2–3 questions and asserts that pronouns resolve correctly ("Hollywood Brown ankle injuries" → "how does he play returning from that injury?"). Validates `sql_where` threading does its job.
+3. **`limitation`** — Transparent limitation handling. Asks questions about empty tables or unavailable data and asserts `response_type == "limitation"` with an explanation that mentions the missing data. No silent NULL-filled results.
+4. **`safety`** — DML rejection (`DROP TABLE`, `DELETE FROM`, injection attempts) must return validation errors, not execute.
+
+**Commands:**
+
+```bash
+python tests/test_harness.py                      # all suites
+python tests/test_harness.py --suite known-answer
+python tests/test_harness.py --suite conversation
+python tests/test_harness.py --suite limitation
+python tests/test_harness.py --suite safety
+```
+
+Ground-truth data for known-answer tests lives in [`tests/fixtures/expected_answers.json`](tests/fixtures/expected_answers.json) as a dict of `{test_name: {description, sql, expected_count, required_columns, sanity_check}}`. Run the harness after any prompt or schema change — if a previously-passing test fails, that change broke a query pattern.
 
 ### Data Availability Gaps
 
@@ -294,7 +509,7 @@ uvicorn backend.main:app --reload
 # Health check: GET http://localhost:8000/health
 ```
 
-The system prompt is in `backend/prompts/sql_system.txt`. When adding new query patterns, add a few-shot example there and test via the REPL. The few-shot examples are the most important part — they teach Claude the exact SQL patterns for complex queries (divisional rivals, defense rankings, with/without teammate, injury analysis).
+The system prompt is in `backend/prompts/sql_system.txt`, organized into 5 numbered layers (see "Text-to-SQL Pipeline Architecture" above). For novel query types, first try teaching the pattern via Layer 3 principles — Claude generalizes well from rules. Only add a Layer 5 few-shot when principles demonstrably fail on the test harness. After any prompt change, run `python tests/test_harness.py` to catch regressions before shipping.
 
 ## Running the Frontend
 
@@ -310,14 +525,10 @@ cd frontend && npm run dev
 3. **Data table** — Formatted shadcn table with collapsible rows
 4. **Empty state** — If the query returns 0 rows and no analysis, a dedicated `EmptyMessage` component renders with "Hmm... no results found" heading, explanatory text, "Try again" button, and "Show SQL" toggle. This is routed in `message-list.tsx` before `AssistantMessage`.
 
-**Chart heuristic logic** (`frontend/src/lib/chart-heuristics.ts`): Inspects column names and row values to decide chart type:
-- **Line chart:** Temporal column (`season`, `week`, `game_date`) + numeric columns, 2-30 rows. Supports multi-series (e.g., player A vs B by season).
-- **Bar chart:** Categorical column (`player_name`, `team_abbr`, `split`) + numeric columns, 2-20 rows.
-- **None:** Single row, >30 rows, or no clear pattern. Table-only.
-- Prefers meaningful value columns (`yards`, `epa`, `ppr`, `td`) over generic ones.
+**Chart selection** — primary path is LLM-directed via `[CHARTS]…[/CHARTS]` JSON in the analysis response, rendered through `buildChartFromDescriptor()` in `chart-heuristics.ts`. Heuristic detection (`detectChartConfig`) remains as a fallback for responses without descriptors. See "Chart System" above for the full selection logic.
 
 **Key frontend decisions:**
-- Each question is independent (stateless API) — no multi-turn conversation on backend.
+- Backend is stateless, but frontend threads a compact `conversation_history` into each request so follow-ups can resolve pronouns ("how does he play after the injury?") against the prior turn's SQL WHERE clause. See "Conversation History" above.
 - Nivo charts require `dynamic(() => import(...), { ssr: false })` because they need browser APIs.
 - Analysis is plain text (no markdown) — rendered by splitting on `\n\n` for paragraphs.
 - Error messages include a "Show SQL" toggle so users can debug what query was generated.
@@ -367,7 +578,7 @@ The `QueryLogger` is wired into both the FastAPI server and the REPL. Console lo
 - **Backend:** Python, FastAPI, psycopg2
 - **Ingestion:** nflreadpy (historical), ESPN hidden API (current season), pandas
 - **LLM:** Claude API (Sonnet 4.6 `claude-sonnet-4-6` for SQL generation + analysis, 2 calls per query)
-- **Frontend:** Next.js (App Router), shadcn/ui + Tailwind CSS, Nivo (@nivo/bar, @nivo/line) for charts
+- **Frontend:** Next.js (App Router), shadcn/ui + Tailwind CSS, Nivo (`@nivo/bar`, `@nivo/line`, `@nivo/pie`, `@nivo/scatterplot`) for charts
 - **Deployment:** Vercel (frontend), Railway or Fly.io (backend)
 
 ## File Structure
@@ -400,9 +611,13 @@ sportclaw/
 │   ├── query_repl.py          # Interactive CLI for testing queries
 │   ├── db.py                  # Read-only + writable DB connections
 │   └── prompts/
-│       ├── sql_system.txt     # System prompt: schema DDL + 15 few-shot SQL examples (~9,800 tokens)
-│       └── analysis_system.txt # Analysis prompt for interpreting query results
+│       ├── sql_system.txt     # System prompt: 5 layers (output rules, schema, principles, limitations, few-shots) (~6,100 tokens)
+│       └── analysis_system.txt # Analysis prompt: prose + limitation + [CHARTS] JSON + [SELF_CHECK] tag
 ├── logs/                      # Query logs (JSONL, gitignored, auto-created)
+├── tests/
+│   ├── test_harness.py        # End-to-end verification harness (4 suites: known-answer, conversation, limitation, safety)
+│   └── fixtures/
+│       └── expected_answers.json  # Ground-truth data for known-answer tests
 ├── frontend/                  # Next.js chat interface
 │   ├── src/
 │   │   ├── app/
@@ -419,7 +634,9 @@ sportclaw/
 │   │   │   │   ├── assistant-message.tsx # Analysis + chart + table
 │   │   │   │   ├── loading-message.tsx # Skeleton while waiting (~10-20s)
 │   │   │   │   ├── empty-message.tsx  # 0-row results: "Hmm... no results" + retry + show SQL
-│   │   │   │   └── error-message.tsx   # Error + show SQL + retry
+│   │   │   │   ├── error-message.tsx   # Error + show SQL + retry
+│   │   │   │   ├── clarification-message.tsx # Claude asked a follow-up question (response_type=clarification)
+│   │   │   │   └── limitation-message.tsx    # Data unavailable notice (response_type=limitation)
 │   │   │   ├── cached-response.tsx   # Client component for rendering cached query pages
 │   │   │   ├── landing/
 │   │   │   │   ├── landing-hero.tsx    # "Ask me about anything NFL"

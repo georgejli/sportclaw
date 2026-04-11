@@ -1,5 +1,7 @@
 """Text-to-SQL query engine: user question → SQL → results → AI analysis."""
 
+import json
+import os
 import re
 import time
 from dataclasses import dataclass, field
@@ -19,6 +21,61 @@ ANALYSIS_MODEL = "claude-sonnet-4-6"
 MAX_SQL_TOKENS = 4096
 MAX_ANALYSIS_TOKENS = 1024
 
+# Extended thinking: adds an internal reasoning block before the text response.
+# Gated on ENABLE_EXTENDED_THINKING=1 env var + router decision (see
+# _should_use_thinking) so simple lookups still run in the fast path.
+THINKING_BUDGET = 2048  # min 1024; additive on top of MAX_SQL_TOKENS
+
+_COMPLEX_MARKERS = (
+    "without ", "with and without", "compare ", " vs ", " versus ",
+    "before and after", "how does ", "how do ", "why does ", " trend",
+    "most consistent", "most injury prone", "comeback",
+    "after injury", "after injuries", "perform after",
+    "excluding ", "other than", "besides ",
+)
+
+
+def _should_use_thinking(question: str, retry_after_error: bool = False) -> bool:
+    """Deterministic heuristic — no extra LLM call. Returns True when any
+    signal says the query benefits from multi-step reasoning. See claude.md
+    'Extended Thinking Router' for the rationale behind each signal."""
+    if retry_after_error:
+        return True
+    q = question.lower()
+    if any(marker in q for marker in _COMPLEX_MARKERS):
+        return True
+    # Multi-entity: conjunction + long question (proxy for "compare A and B")
+    if q.count(" and ") >= 1 and len(question.split()) > 10:
+        return True
+    # Long/multi-clause question
+    if len(question) > 140:
+        return True
+    return False
+
+
+def _extended_thinking_enabled() -> bool:
+    return os.getenv("ENABLE_EXTENDED_THINKING") == "1"
+
+
+def _split_thinking_and_text(response) -> tuple[str | None, str | None]:
+    """Extract (text, thinking) from an Anthropic response. Thinking blocks
+    come first in `response.content` when extended thinking is enabled; text
+    blocks always follow. Handles ordering safely and accepts either
+    attribute-style blocks (SDK objects) or dict-style blocks."""
+    text_out: str | None = None
+    thinking_out: str | None = None
+    for block in response.content:
+        btype = getattr(block, "type", None) or (block.get("type") if isinstance(block, dict) else None)
+        if btype == "thinking":
+            raw = getattr(block, "thinking", None) or (block.get("thinking") if isinstance(block, dict) else None)
+            if raw:
+                thinking_out = raw if thinking_out is None else f"{thinking_out}\n{raw}"
+        elif btype == "text":
+            raw = getattr(block, "text", None) or (block.get("text") if isinstance(block, dict) else None)
+            if raw:
+                text_out = raw if text_out is None else f"{text_out}{raw}"
+    return text_out, thinking_out
+
 def _cached_system(text: str) -> list[dict]:
     """Wrap a system prompt string in the block format with prompt caching."""
     return [{"type": "text", "text": text, "cache_control": {"type": "ephemeral"}}]
@@ -33,10 +90,15 @@ DANGEROUS_KEYWORDS = re.compile(
 class QueryResult:
     question: str
     query_id: str | None = None
+    response_type: str = "answer"  # "answer" | "clarification" | "limitation"
     sql: str | None = None
     columns: list[str] = field(default_factory=list)
     rows: list[tuple] = field(default_factory=list)
+    thinking: str | None = None
     analysis: str | None = None
+    clarification: str | None = None
+    limitation: str | None = None
+    charts: list[dict] = field(default_factory=list)
     warning: str | None = None
     error: str | None = None
 
@@ -47,7 +109,7 @@ class QueryEngine:
         self.client = anthropic.Anthropic()
         self.logger = logger
 
-    def ask(self, question: str) -> QueryResult:
+    def ask(self, question: str, conversation_history: list[dict] | None = None) -> QueryResult:
         result = QueryResult(question=question)
         ctx = self.logger.start(question) if self.logger else None
 
@@ -57,7 +119,11 @@ class QueryEngine:
         try:
             # Step 1: Generate SQL
             try:
-                result.sql = self._generate_sql(question, ctx)
+                result.sql, sql_thinking = self._generate_sql(
+                    question, ctx, conversation_history
+                )
+                if sql_thinking:
+                    result.thinking = sql_thinking
                 if ctx:
                     ctx.record_sql(result.sql)
             except Exception as e:
@@ -66,8 +132,20 @@ class QueryEngine:
                     ctx.record_error(result.error)
                 return result
 
+            # Step 1b: Check for CLARIFICATION / LIMITATION responses
+            if result.sql and result.sql.startswith("CLARIFICATION:"):
+                result.response_type = "clarification"
+                result.clarification = result.sql[len("CLARIFICATION:"):].strip()
+                result.sql = None
+                return result
+            if result.sql and result.sql.startswith("LIMITATION:"):
+                result.response_type = "limitation"
+                result.limitation = result.sql[len("LIMITATION:"):].strip()
+                result.sql = None
+                return result
+
             # Step 2: Validate SQL
-            validation_error = self._validate_sql(result.sql)
+            validation_error, result.sql = self._validate_sql(result.sql)
             if validation_error:
                 result.error = validation_error
                 if ctx:
@@ -84,13 +162,25 @@ class QueryEngine:
                 if ctx:
                     ctx.record_execution_error(str(e))
 
-                # Retry once: send the error back to Claude to fix
-                retry_sql = self._retry_sql(question, result.sql, str(e), ctx)
+                # Retry once: send the error back to Claude to fix.
+                # Force extended thinking on retry — model already failed once,
+                # so the reasoning budget is cheap insurance.
+                retry_sql, retry_thinking = self._retry_sql(
+                    question, result.sql, str(e), ctx
+                )
+                if retry_thinking:
+                    # Concatenate retry thinking onto any prior thinking so
+                    # the UI toggle shows the full reasoning trail.
+                    result.thinking = (
+                        f"{result.thinking}\n\n--- retry ---\n{retry_thinking}"
+                        if result.thinking
+                        else retry_thinking
+                    )
                 if retry_sql:
                     if ctx:
                         ctx.record_retry(retry_sql)
                     result.sql = retry_sql
-                    validation_error = self._validate_sql(result.sql)
+                    validation_error, result.sql = self._validate_sql(result.sql)
                     if validation_error:
                         result.error = validation_error
                         if ctx:
@@ -121,9 +211,13 @@ class QueryEngine:
             # Step 4: Generate analysis
             if result.rows:
                 try:
-                    result.analysis = self._analyze_results(
+                    analysis_text, charts_list, self_check_warning = self._analyze_results(
                         question, result.sql, result.columns, result.rows, ctx
                     )
+                    result.analysis = analysis_text
+                    result.charts = charts_list
+                    if self_check_warning:
+                        result.warning = self_check_warning
                     if ctx:
                         ctx.record_analysis(result.analysis)
                 except Exception as e:
@@ -135,19 +229,42 @@ class QueryEngine:
             if ctx:
                 ctx.finish()
 
-    def _generate_sql(self, question: str, ctx: QueryLogContext | None = None) -> str:
-        messages = [{"role": "user", "content": question}]
+    def _generate_sql(
+        self,
+        question: str,
+        ctx: QueryLogContext | None = None,
+        conversation_history: list[dict] | None = None,
+    ) -> tuple[str, str | None]:
+        """Generate SQL (or CLARIFICATION: / LIMITATION: sentinel).
+
+        Returns (sql_text, thinking_text). `thinking_text` is non-None only
+        when the extended thinking router fires AND the feature flag is on.
+        """
+        messages = []
+        if conversation_history:
+            for msg in conversation_history[-6:]:
+                messages.append({"role": msg["role"], "content": msg["content"]})
+        messages.append({"role": "user", "content": question})
+
+        use_thinking = _extended_thinking_enabled() and _should_use_thinking(question)
+        max_tokens = MAX_SQL_TOKENS + (THINKING_BUDGET if use_thinking else 0)
+        create_kwargs = {
+            "model": SQL_MODEL,
+            "max_tokens": max_tokens,
+            "system": _cached_system(SQL_SYSTEM_PROMPT),
+            "messages": messages,
+        }
+        if use_thinking:
+            create_kwargs["thinking"] = {
+                "type": "enabled",
+                "budget_tokens": THINKING_BUDGET,
+            }
 
         start = time.perf_counter()
         error = None
         response = None
         try:
-            response = self.client.messages.create(
-                model=SQL_MODEL,
-                max_tokens=MAX_SQL_TOKENS,
-                system=_cached_system(SQL_SYSTEM_PROMPT),
-                messages=messages,
-            )
+            response = self.client.messages.create(**create_kwargs)
         except Exception as e:
             error = str(e)
             raise
@@ -159,7 +276,7 @@ class QueryEngine:
                     model=SQL_MODEL,
                     system_prompt=SQL_SYSTEM_PROMPT,
                     messages=messages,
-                    max_tokens=MAX_SQL_TOKENS,
+                    max_tokens=max_tokens,
                     response=response,
                     latency_ms=latency,
                     error=error,
@@ -170,25 +287,28 @@ class QueryEngine:
                 "SQL generation exceeded token limit — query too complex. Try a simpler question."
             )
 
-        sql = response.content[0].text.strip()
+        sql, thinking = _split_thinking_and_text(response)
+        if sql is None:
+            raise ValueError("SQL generation returned no text block.")
+        sql = sql.strip()
         # Strip markdown code fences if present
         if sql.startswith("```"):
             sql = re.sub(r"^```\w*\n?", "", sql)
             sql = re.sub(r"\n?```$", "", sql)
             sql = sql.strip()
-        return sql
+        return sql, thinking
 
-    def _validate_sql(self, sql: str) -> str | None:
-        """Returns an error message if SQL is invalid, None if OK."""
+    def _validate_sql(self, sql: str) -> tuple[str | None, str]:
+        """Returns (error_message, possibly_modified_sql). Error is None if OK."""
         normalized = sql.strip().upper()
         if not (normalized.startswith("SELECT") or normalized.startswith("WITH")):
-            return "Generated SQL must start with SELECT or WITH."
+            return "Generated SQL must start with SELECT or WITH.", sql
         if DANGEROUS_KEYWORDS.search(sql):
-            return "Generated SQL contains disallowed keywords."
-        # Inject LIMIT if missing
+            return "Generated SQL contains disallowed keywords.", sql
+        # Inject LIMIT if missing as a safety net
         if "LIMIT" not in normalized:
-            return None  # We'll let it slide — the prompt asks for LIMIT
-        return None
+            sql = sql.rstrip().rstrip(";") + "\nLIMIT 500;"
+        return None, sql
 
     def _retry_sql(
         self,
@@ -196,8 +316,11 @@ class QueryEngine:
         bad_sql: str,
         error: str,
         ctx: QueryLogContext | None = None,
-    ) -> str | None:
-        """Ask Claude to fix a broken SQL query. Returns fixed SQL or None."""
+    ) -> tuple[str | None, str | None]:
+        """Ask Claude to fix a broken SQL query. Returns (fixed_sql, thinking)
+        or (None, None) on failure. Extended thinking is forced on here when
+        the feature flag is on — the model already failed once, so a reasoning
+        budget is cheap insurance."""
         messages = [
             {"role": "user", "content": question},
             {"role": "assistant", "content": bad_sql},
@@ -207,19 +330,30 @@ class QueryEngine:
             },
         ]
 
+        use_thinking = _extended_thinking_enabled() and _should_use_thinking(
+            question, retry_after_error=True
+        )
+        max_tokens = MAX_SQL_TOKENS + (THINKING_BUDGET if use_thinking else 0)
+        create_kwargs = {
+            "model": SQL_MODEL,
+            "max_tokens": max_tokens,
+            "system": _cached_system(SQL_SYSTEM_PROMPT),
+            "messages": messages,
+        }
+        if use_thinking:
+            create_kwargs["thinking"] = {
+                "type": "enabled",
+                "budget_tokens": THINKING_BUDGET,
+            }
+
         start = time.perf_counter()
         call_error = None
         response = None
         try:
-            response = self.client.messages.create(
-                model=SQL_MODEL,
-                max_tokens=MAX_SQL_TOKENS,
-                system=_cached_system(SQL_SYSTEM_PROMPT),
-                messages=messages,
-            )
+            response = self.client.messages.create(**create_kwargs)
         except Exception as e:
             call_error = str(e)
-            return None
+            return None, None
         finally:
             latency = (time.perf_counter() - start) * 1000
             if ctx:
@@ -228,21 +362,24 @@ class QueryEngine:
                     model=SQL_MODEL,
                     system_prompt=SQL_SYSTEM_PROMPT,
                     messages=messages,
-                    max_tokens=MAX_SQL_TOKENS,
+                    max_tokens=max_tokens,
                     response=response,
                     latency_ms=latency,
                     error=call_error,
                 )
 
         if response.stop_reason == "max_tokens":
-            return None
+            return None, None
 
-        sql = response.content[0].text.strip()
+        sql, thinking = _split_thinking_and_text(response)
+        if sql is None:
+            return None, thinking
+        sql = sql.strip()
         if sql.startswith("```"):
             sql = re.sub(r"^```\w*\n?", "", sql)
             sql = re.sub(r"\n?```$", "", sql)
             sql = sql.strip()
-        return sql
+        return sql, thinking
 
     def _analyze_results(
         self,
@@ -251,7 +388,8 @@ class QueryEngine:
         columns: list[str],
         rows: list[tuple],
         ctx: QueryLogContext | None = None,
-    ) -> str:
+    ) -> tuple[str, list[dict], str | None]:
+        """Returns (analysis_text, charts_list, self_check_warning)."""
         # Format results as a readable table (limit to first 30 rows for the prompt)
         display_rows = rows[:30]
         header = " | ".join(columns)
@@ -299,4 +437,28 @@ class QueryEngine:
                     error=error,
                 )
 
-        return response.content[0].text.strip()
+        raw_text = response.content[0].text.strip()
+
+        # Parse self-check tag
+        self_check_warning = None
+        if "[SELF_CHECK:" in raw_text:
+            check_match = re.search(r"\[SELF_CHECK:\s*CONCERN:\s*(.+?)\]", raw_text)
+            if check_match:
+                self_check_warning = check_match.group(1).strip()
+            # Strip the self-check tag from the analysis text
+            raw_text = re.sub(r"\[SELF_CHECK:[^\]]*\]", "", raw_text).strip()
+
+        # Parse chart descriptors from [CHARTS]...[/CHARTS] block
+        charts_list = []
+        charts_match = re.search(r"\[CHARTS\](.*?)\[/CHARTS\]", raw_text, re.DOTALL)
+        if charts_match:
+            try:
+                charts_list = json.loads(charts_match.group(1).strip())
+                if not isinstance(charts_list, list):
+                    charts_list = []
+            except (json.JSONDecodeError, ValueError):
+                charts_list = []
+            # Strip the charts block from the analysis text
+            raw_text = re.sub(r"\[CHARTS\].*?\[/CHARTS\]", "", raw_text, flags=re.DOTALL).strip()
+
+        return raw_text, charts_list, self_check_warning

@@ -1,4 +1,4 @@
-import { ChartConfig, ChartType } from "@/types/query";
+import { ChartConfig, ChartDescriptor, ChartType } from "@/types/query";
 
 const TEMPORAL_COLUMNS = new Set(["season", "week", "game_date", "year", "game_week"]);
 const CATEGORICAL_COLUMNS = new Set([
@@ -41,6 +41,9 @@ function scoreValueColumn(colName: string): number {
   return 1;
 }
 
+/**
+ * Heuristic-based chart detection (existing behavior -- used as fallback).
+ */
 export function detectChartConfig(
   columns: string[],
   rows: (string | number | boolean | null)[][],
@@ -132,4 +135,136 @@ export function detectChartConfig(
   });
 
   return { type: "bar", labelColumn, valueColumns, data };
+}
+
+/**
+ * Build a ChartConfig from an LLM-generated ChartDescriptor + actual query data.
+ * Returns null if the descriptor references columns that don't exist in the data.
+ */
+export function buildChartFromDescriptor(
+  descriptor: ChartDescriptor,
+  columns: string[],
+  rows: (string | number | boolean | null)[][],
+): ChartConfig | null {
+  // Validate that descriptor columns exist in the data
+  const labelIdx = columns.indexOf(descriptor.labelColumn);
+  if (labelIdx === -1) return null;
+
+  const validValueCols = descriptor.valueColumns.filter((c) => columns.includes(c));
+  if (validValueCols.length === 0) return null;
+
+  // Pie chart: labelColumn for slice labels, first valueColumn for slice values
+  if (descriptor.type === "pie") {
+    const valueIdx = columns.indexOf(validValueCols[0]);
+    const data = rows.map((row) => ({
+      id: String(row[labelIdx] ?? "Unknown"),
+      label: String(row[labelIdx] ?? "Unknown"),
+      value: Number(row[valueIdx] ?? 0),
+    }));
+    return {
+      type: "pie",
+      title: descriptor.title,
+      labelColumn: descriptor.labelColumn,
+      valueColumns: validValueCols,
+      data: data as unknown as Record<string, unknown>[],
+    };
+  }
+
+  // Scatter chart: first valueColumn as x, second as y
+  if (descriptor.type === "scatter") {
+    if (validValueCols.length < 2) return null;
+    const xIdx = columns.indexOf(validValueCols[0]);
+    const yIdx = columns.indexOf(validValueCols[1]);
+    const data = rows.map((row) => ({
+      id: String(row[labelIdx] ?? "Unknown"),
+      x: Number(row[xIdx] ?? 0),
+      y: Number(row[yIdx] ?? 0),
+    }));
+    return {
+      type: "scatter",
+      title: descriptor.title,
+      labelColumn: descriptor.labelColumn,
+      valueColumns: validValueCols,
+      data: [{ id: "data", data }] as unknown as Record<string, unknown>[],
+    };
+  }
+
+  // Line chart
+  if (descriptor.type === "line") {
+    const valueIdx = columns.indexOf(validValueCols[0]);
+
+    // Check for multi-series: find a categorical column that isn't the label or a value
+    const categoricals = columns
+      .filter((c) => c !== descriptor.labelColumn && !validValueCols.includes(c))
+      .filter((c) => {
+        const idx = columns.indexOf(c);
+        const values = rows.map((r) => r[idx]).filter((v) => typeof v === "string");
+        return new Set(values).size >= 2 && new Set(values).size <= 10;
+      });
+
+    if (categoricals.length > 0) {
+      const groupIdx = columns.indexOf(categoricals[0]);
+      const groups = new Map<string, { x: string | number; y: number | null }[]>();
+      for (const row of rows) {
+        const key = String(row[groupIdx] ?? "Unknown");
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key)!.push({
+          x: row[labelIdx] as string | number,
+          y: row[valueIdx] as number | null,
+        });
+      }
+      const data = Array.from(groups.entries()).map(([id, points]) => ({
+        id,
+        data: points.filter((p) => p.y !== null),
+      }));
+      return {
+        type: "line",
+        title: descriptor.title,
+        labelColumn: descriptor.labelColumn,
+        valueColumns: validValueCols,
+        data: data as unknown as Record<string, unknown>[],
+      };
+    }
+
+    // Single-series line
+    const data = [
+      {
+        id: validValueCols[0],
+        data: rows
+          .filter((r) => r[valueIdx] !== null)
+          .map((r) => ({
+            x: r[labelIdx] as string | number,
+            y: r[valueIdx] as number,
+          })),
+      },
+    ];
+    return {
+      type: "line",
+      title: descriptor.title,
+      labelColumn: descriptor.labelColumn,
+      valueColumns: validValueCols,
+      data: data as unknown as Record<string, unknown>[],
+    };
+  }
+
+  // Bar and stacked_bar — preserve the type so data-chart.tsx can pick the
+  // right Nivo groupMode. stacked_bar was previously collapsed to bar here,
+  // which made the stacked intent unreachable from LLM descriptors.
+  const data = rows.map((row) => {
+    const entry: Record<string, unknown> = {
+      [descriptor.labelColumn]: String(row[labelIdx] ?? "Unknown"),
+    };
+    for (const vc of validValueCols) {
+      entry[vc] = row[columns.indexOf(vc)] ?? 0;
+    }
+    return entry;
+  });
+
+  return {
+    type: descriptor.type,
+    title: descriptor.title,
+    labelColumn: descriptor.labelColumn,
+    valueColumns: validValueCols,
+    data,
+  };
 }

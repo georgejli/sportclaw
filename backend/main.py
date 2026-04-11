@@ -1,6 +1,8 @@
 """FastAPI backend for the NFL analytics query engine."""
 
 import json
+import time
+from collections import defaultdict
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -42,23 +44,70 @@ app.add_middleware(
 
 class QueryRequest(BaseModel):
     question: str
+    conversation_history: list[dict] = []  # [{role: "user"|"assistant", content: str}]
+    session_id: str | None = None  # For rate limiting
 
 
 class QueryResponse(BaseModel):
     query_id: str | None = None
     question: str
+    response_type: str = "answer"  # "answer" | "clarification" | "limitation"
+
+    # SQL layer
     sql: str | None = None
     columns: list[str] = []
     rows: list[list] = []
-    analysis: str | None = None
+
+    # Intelligence layer
+    thinking: str | None = None      # Internal reasoning (expandable in UI)
+    analysis: str | None = None      # User-visible prose
+    clarification: str | None = None  # Follow-up question if ambiguous
+    limitation: str | None = None    # Data limitation explanation
+
+    # Visualization layer (list of chart descriptors from LLM)
+    charts: list[dict] = []
+
     warning: str | None = None
     error: str | None = None
     cached: bool = False
     slug: str | None = None
 
 
+class RateLimiter:
+    """Simple in-memory rate limiter. Tracks timestamps per session_id."""
+
+    def __init__(self, max_requests: int = 20, window_seconds: int = 600):
+        self.max_requests = max_requests
+        self.window_seconds = window_seconds
+        self._requests: dict[str, list[float]] = defaultdict(list)
+
+    def is_allowed(self, session_id: str | None) -> bool:
+        """Check if a request is allowed. Returns True if allowed."""
+        if session_id is None:
+            return True
+        now = time.time()
+        cutoff = now - self.window_seconds
+        # Clean up old timestamps and check
+        timestamps = self._requests[session_id]
+        self._requests[session_id] = [t for t in timestamps if t > cutoff]
+        if len(self._requests[session_id]) >= self.max_requests:
+            return False
+        self._requests[session_id].append(now)
+        return True
+
+
+rate_limiter = RateLimiter(max_requests=20, window_seconds=600)
+
+
 @app.post("/api/query", response_model=QueryResponse)
 async def query(req: QueryRequest):
+    # Rate limit check
+    if not rate_limiter.is_allowed(req.session_id):
+        return QueryResponse(
+            question=req.question,
+            error="Rate limit exceeded. Please wait before sending more queries.",
+        )
+
     # Check cache first
     cached_response, is_stale = cache.get(req.question)
     if cached_response and not is_stale:
@@ -72,14 +121,19 @@ async def query(req: QueryRequest):
         return QueryResponse(**{k: v for k, v in cached_response.items() if k != "_cache_meta"})
 
     # Cache miss — run the full pipeline
-    result = engine.ask(req.question)
+    result = engine.ask(req.question, conversation_history=req.conversation_history or None)
     response = QueryResponse(
         query_id=result.query_id,
         question=result.question,
+        response_type=result.response_type,
         sql=result.sql,
         columns=result.columns,
         rows=[list(row) for row in result.rows],
+        thinking=result.thinking,
         analysis=result.analysis,
+        clarification=result.clarification,
+        limitation=result.limitation,
+        charts=result.charts,
         warning=result.warning,
         error=result.error,
     )

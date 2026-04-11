@@ -211,10 +211,15 @@ def regenerate_in_background(cache: "QueryCache", engine, question: str):
                 response = {
                     "query_id": result.query_id,
                     "question": result.question,
+                    "response_type": result.response_type,
                     "sql": result.sql,
                     "columns": result.columns,
                     "rows": [list(row) for row in result.rows],
+                    "thinking": result.thinking,
                     "analysis": result.analysis,
+                    "clarification": result.clarification,
+                    "limitation": result.limitation,
+                    "charts": result.charts,
                     "warning": result.warning,
                     "error": result.error,
                 }

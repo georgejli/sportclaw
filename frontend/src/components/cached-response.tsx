@@ -1,8 +1,8 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { QueryResponse } from "@/types/query";
-import { detectChartConfig } from "@/lib/chart-heuristics";
+import { QueryResponse, ChartConfig } from "@/types/query";
+import { detectChartConfig, buildChartFromDescriptor } from "@/lib/chart-heuristics";
 import DataTable from "@/components/data/data-table";
 import Link from "next/link";
 
@@ -24,10 +24,25 @@ export default function CachedResponse({
   response,
   updatedAt,
 }: CachedResponseProps) {
-  const chartConfig =
-    response.columns.length > 0
-      ? detectChartConfig(response.columns, response.rows)
-      : null;
+  // Primary: use LLM-suggested chart descriptors if available
+  // Fallback: use heuristic detection
+  const chartConfigs: ChartConfig[] = [];
+
+  if (response.charts && response.charts.length > 0) {
+    for (const descriptor of response.charts) {
+      const config = buildChartFromDescriptor(
+        descriptor,
+        response.columns,
+        response.rows,
+      );
+      if (config) chartConfigs.push(config);
+    }
+  }
+
+  if (chartConfigs.length === 0 && response.columns.length > 0) {
+    const heuristic = detectChartConfig(response.columns, response.rows);
+    if (heuristic) chartConfigs.push(heuristic);
+  }
 
   const updatedDate = new Date(updatedAt);
   const formattedDate = updatedDate.toLocaleDateString("en-US", {
@@ -63,12 +78,12 @@ export default function CachedResponse({
         </div>
       )}
 
-      {/* Chart */}
-      {chartConfig && (
-        <div className="mb-8">
-          <DataChart config={chartConfig} />
+      {/* Charts */}
+      {chartConfigs.map((config, i) => (
+        <div key={i} className="mb-8">
+          <DataChart config={config} />
         </div>
-      )}
+      ))}
 
       {/* Data table */}
       {response.columns.length > 0 && response.rows.length > 0 && (

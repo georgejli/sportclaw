@@ -54,10 +54,15 @@ export default async function CachedQueryPage({ params }: PageProps) {
         question={question}
         response={{
           question: data.question,
+          response_type: data.response_type || "answer",
           sql: data.sql,
           columns: data.columns || [],
           rows: data.rows || [],
+          thinking: data.thinking || null,
           analysis: data.analysis,
+          clarification: data.clarification || null,
+          limitation: data.limitation || null,
+          charts: data.charts || [],
           warning: data.warning,
           error: data.error,
         }}
