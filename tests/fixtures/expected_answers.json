@@ -71,5 +71,23 @@
     "description": "Most injury prone active wide receivers — removed few-shot #9",
     "ground_truth_sql": "SELECT p.full_name, SUM(CASE WHEN i.report_status='Out' THEN 1 ELSE 0 END) AS weeks_out FROM injuries i JOIN players p ON i.player_id = p.id WHERE p.position = 'WR' AND EXISTS (SELECT 1 FROM player_game_stats_full pgs WHERE pgs.player_id = p.id AND pgs.season >= 2024 AND pgs.player_position = 'WR') GROUP BY p.full_name ORDER BY weeks_out DESC LIMIT 20",
     "notes": "Active-filter pattern (only players who played recently). Generic 'most injury prone players' is kept but the WR-specific active filter is gone."
+  },
+
+  "__tier_shape_cases__": "Phase 1 rebuild — these cases exercise the tier+block envelope. Each asserts tier + required-block-types + forbidden-block-types.",
+
+  "lamar_games_missed_2024_lookup": {
+    "description": "Lookup tier — direct count answer with optional schedule table",
+    "ground_truth_sql": "SELECT 17 - COUNT(DISTINCT game_id) AS games_missed FROM player_game_stats_full WHERE player_name ILIKE '%lamar jackson%' AND player_position = 'QB' AND season = 2024 AND season_type = 'REG'",
+    "notes": "Expected tier=lookup. Blocks must include `answer`. Forbidden: heading, dek, pullquote, case_studies."
+  },
+  "tua_without_hill_analytical": {
+    "description": "Analytical tier — with/without teammate analysis",
+    "ground_truth_sql": "WITH hill_games AS (SELECT DISTINCT game_id, CASE WHEN offense_snaps > 0 THEN 'with_hill' ELSE 'without_hill' END AS hill_status FROM snap_counts sc JOIN players p ON sc.player_id = p.id WHERE p.full_name ILIKE '%tyreek hill%' AND season = 2023) SELECT hg.hill_status, COUNT(DISTINCT pgs.game_id) AS games, SUM(pgs.passing_yards) AS pass_yds, AVG(pgs.passing_epa) AS avg_epa FROM player_game_stats_full pgs JOIN hill_games hg USING (game_id) WHERE pgs.player_name ILIKE '%tagovailoa%' AND pgs.season = 2023 AND pgs.season_type = 'REG' GROUP BY hg.hill_status",
+    "notes": "Expected tier=analytical. Blocks must include at least one of: heading|answer, at least one paragraph. Should NOT emit a dek."
+  },
+  "offensive_efficiency_editorial": {
+    "description": "Editorial tier — multi-team multi-season synthesis",
+    "ground_truth_sql": "SELECT team, season, SUM(total_yards) AS total_yards, SUM(total_points) AS points FROM team_season_stats WHERE season BETWEEN 2022 AND 2024 GROUP BY team, season ORDER BY points DESC LIMIT 15",
+    "notes": "Expected tier=editorial. Blocks must include heading + dek + at least one paragraph. Should include at least one visual block."
   }
 }

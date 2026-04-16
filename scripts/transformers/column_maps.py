@@ -12,6 +12,7 @@ import pandas as pd
 
 NFLVERSE_TEAMS = {
     "team_abbr": "team_abbr",
+    "franchise_abbr": "franchise_abbr",  # populated in NflverseSource.get_teams
     "team_name": "team_name",
     "team_nick": "team_nick",
     # team_city not in source

@@ -12,14 +12,22 @@ import {
 import { Button } from "@/components/ui/button";
 import { formatColumnName, formatCellValue, isNumeric } from "@/lib/format";
 
+type Cell = string | number | boolean | null;
+
 interface DataTableProps {
   columns: string[];
-  rows: (string | number | boolean | null)[][];
+  rows: Cell[][];
+  /**
+   * Optional predicate: given a row and its index, return true to apply
+   * a muted highlight style. Used for the lookup-tier `table` block's
+   * `highlightRowsWhere` filter (e.g. "mark the games he missed").
+   */
+  highlightRow?: (row: Cell[], index: number) => boolean;
 }
 
 const COLLAPSED_ROWS = 5;
 
-export default function DataTable({ columns, rows }: DataTableProps) {
+export default function DataTable({ columns, rows, highlightRow }: DataTableProps) {
   const [expanded, setExpanded] = useState(false);
 
   if (!columns.length || !rows.length) return null;
@@ -41,8 +49,13 @@ export default function DataTable({ columns, rows }: DataTableProps) {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {displayRows.map((row, i) => (
-              <TableRow key={i}>
+            {displayRows.map((row, i) => {
+              const isHighlighted = highlightRow?.(row, i) ?? false;
+              return (
+              <TableRow
+                key={i}
+                className={isHighlighted ? "bg-primary-fixed-dim/30" : undefined}
+              >
                 {row.map((cell, j) => (
                   <TableCell
                     key={j}
@@ -52,7 +65,8 @@ export default function DataTable({ columns, rows }: DataTableProps) {
                   </TableCell>
                 ))}
               </TableRow>
-            ))}
+              );
+            })}
           </TableBody>
         </Table>
       </div>

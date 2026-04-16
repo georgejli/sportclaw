@@ -1,9 +1,9 @@
 import ChatContainer from "@/components/chat/chat-container";
 
-export default function Home() {
+export default function ResearchPage() {
   return (
-    <main className="h-full">
+    <div className="h-[calc(100vh-64px)]">
       <ChatContainer />
-    </main>
+    </div>
   );
 }

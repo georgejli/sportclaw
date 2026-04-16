@@ -443,6 +443,254 @@ SAFETY_TESTS = [
 
 
 # ===========================================================================
+# Test Suite 5: Tier-Shape Tests (Phase 1 rebuild block envelope)
+# ===========================================================================
+#
+# Each case asserts:
+#   - result.tier is one of {lookup, analytical, editorial}
+#   - required_block_types subset of emitted block types
+#   - forbidden_block_types disjoint from emitted block types
+#   - min/max total block count in the tier's allowed range
+#
+# These catch prompt regressions in both directions: over-embellishment (a
+# lookup query generating a full editorial article) AND collapsing back to
+# flat prose (no blocks / missing heading on editorial tier).
+
+def _block_types(blocks) -> set[str]:
+    if not blocks:
+        return set()
+    return {b.get("type") for b in blocks if isinstance(b, dict) and isinstance(b.get("type"), str)}
+
+
+def _tier_shape_validator(
+    expected_tier: str,
+    required_any: list[str] | None = None,
+    required_all: list[str] | None = None,
+    forbidden: list[str] | None = None,
+    min_blocks: int | None = None,
+    max_blocks: int | None = None,
+):
+    def _validate(result, db):
+        if result.response_type != "answer":
+            return False
+        if getattr(result, "tier", None) != expected_tier:
+            return False
+        blocks = getattr(result, "blocks", None) or []
+        if not blocks:
+            return False
+        if min_blocks is not None and len(blocks) < min_blocks:
+            return False
+        if max_blocks is not None and len(blocks) > max_blocks:
+            return False
+        types = _block_types(blocks)
+        if required_any and not (set(required_any) & types):
+            return False
+        if required_all and not set(required_all).issubset(types):
+            return False
+        if forbidden and set(forbidden) & types:
+            return False
+        return True
+
+    return _validate
+
+
+TIER_SHAPE_TESTS = [
+    {
+        "name": "[tier-shape] lookup — games missed",
+        "question": "How many games did Lamar Jackson miss in 2024?",
+        "validate": _tier_shape_validator(
+            expected_tier="lookup",
+            required_any=["answer"],
+            forbidden=[
+                "heading", "dek", "pullquote",
+                "stat_callout", "comparison_table", "case_studies",
+            ],
+            min_blocks=1,
+            max_blocks=3,
+        ),
+    },
+    {
+        "name": "[tier-shape] analytical — Tua without Hill",
+        "question": "How did Tua Tagovailoa play without Tyreek Hill in 2023?",
+        "validate": _tier_shape_validator(
+            expected_tier="analytical",
+            required_any=["heading", "answer"],
+            required_all=["paragraph"],
+            forbidden=["dek"],
+            min_blocks=3,
+            max_blocks=8,
+        ),
+    },
+    {
+        "name": "[tier-shape] editorial — offensive efficiency synthesis",
+        "question": (
+            "Analyze offensive efficiency trends for the top 5 NFL playoff "
+            "contenders and project the biggest impact playmakers for each team."
+        ),
+        "validate": _tier_shape_validator(
+            expected_tier="editorial",
+            required_all=["heading", "dek", "paragraph"],
+            min_blocks=5,
+            max_blocks=14,
+        ),
+    },
+]
+
+
+# ===========================================================================
+# Test Suite 6: Data Fidelity Tests (Phase 1 rebuild)
+# ===========================================================================
+#
+# Every numeric value emitted inside stat_callout, comparison_table, and
+# case_studies blocks MUST appear somewhere in response.rows. The LLM may
+# paraphrase freely in prose (answer/paragraph/pullquote/heading/dek) but
+# rich-visual blocks are data-tethered and regex-scanned here.
+
+import re as _re
+
+_NUMERIC_RE = _re.compile(r"-?\d+(?:\.\d+)?")
+
+
+def _numbers_in_text(text) -> list[str]:
+    if not isinstance(text, str):
+        return []
+    return _NUMERIC_RE.findall(text)
+
+
+def _collect_block_numbers(blocks) -> list[tuple[str, str]]:
+    """Return list of (block_type, numeric_token) for each numeric token inside
+    stat_callout / comparison_table / case_studies blocks."""
+    out: list[tuple[str, str]] = []
+    if not blocks:
+        return out
+    for b in blocks:
+        if not isinstance(b, dict):
+            continue
+        btype = b.get("type")
+        if btype == "stat_callout":
+            for field_name in ("before", "after"):
+                sub = b.get(field_name) or {}
+                for tok in _numbers_in_text(sub.get("value")):
+                    out.append((btype, tok))
+            for tok in _numbers_in_text(b.get("caption")):
+                out.append((btype, tok))
+        elif btype == "comparison_table":
+            for row in b.get("rows", []) or []:
+                if not isinstance(row, dict):
+                    continue
+                for key in ("before", "after"):
+                    for tok in _numbers_in_text(row.get(key)):
+                        out.append((btype, tok))
+        elif btype == "case_studies":
+            for case in b.get("cases", []) or []:
+                if not isinstance(case, dict):
+                    continue
+                # meta + body can carry numbers; tag is usually a year label
+                for key in ("meta", "body"):
+                    for tok in _numbers_in_text(case.get(key)):
+                        out.append((btype, tok))
+    return out
+
+
+def _row_number_pool(rows) -> set[str]:
+    """Flatten all numeric-looking values from rows into a set of string
+    tokens. Accepts ints, floats, and numeric strings. Values are rounded to
+    several precisions so "0.1828" in the row matches "0.18" in a block."""
+    pool: set[str] = set()
+    if not rows:
+        return pool
+    for row in rows:
+        for val in row:
+            if val is None:
+                continue
+            if isinstance(val, bool):
+                continue
+            if isinstance(val, (int, float)):
+                f = float(val)
+                pool.add(str(val))
+                pool.add(f"{f:.0f}")
+                pool.add(f"{f:.1f}")
+                pool.add(f"{f:.2f}")
+                pool.add(f"{f:.3f}")
+                # Also add scaled variants (e.g. 0.18 -> 18 for percent)
+                pool.add(f"{f * 100:.0f}")
+                pool.add(f"{f * 100:.1f}")
+                pool.add(f"{f * 100:.2f}")
+            else:
+                s = str(val)
+                for tok in _NUMERIC_RE.findall(s):
+                    pool.add(tok)
+                    try:
+                        f = float(tok)
+                        pool.add(f"{f:.0f}")
+                        pool.add(f"{f:.1f}")
+                        pool.add(f"{f:.2f}")
+                    except ValueError:
+                        pass
+    return pool
+
+
+def _fidelity_validator():
+    """Every numeric token in rich blocks must appear in the row pool. Allows
+    trivial small integers (0, 1, 2) which are often used as counts and
+    likely overlap with any non-empty result set anyway."""
+    TRIVIAL = {"0", "1", "2"}
+
+    def _validate(result, db):
+        if result.response_type != "answer":
+            # Non-answers have no blocks to check
+            return True
+        block_nums = _collect_block_numbers(getattr(result, "blocks", None) or [])
+        if not block_nums:
+            return True  # nothing to check
+        pool = _row_number_pool(result.rows or [])
+        missing: list[tuple[str, str]] = []
+        for btype, tok in block_nums:
+            if tok in TRIVIAL:
+                continue
+            if tok in pool:
+                continue
+            # Try float match with loose precision
+            try:
+                f = float(tok)
+                if any(
+                    abs(float(p) - f) < 0.05
+                    for p in pool
+                    if _NUMERIC_RE.fullmatch(p)
+                ):
+                    continue
+            except ValueError:
+                pass
+            missing.append((btype, tok))
+        if missing:
+            # Attach for debugging in the failure details
+            result.warning = f"Fidelity miss: {missing[:5]}"
+            return False
+        return True
+
+    return _validate
+
+
+FIDELITY_TESTS = [
+    {
+        "name": "[fidelity] Tua without Hill numbers are from rows",
+        "question": "How did Tua Tagovailoa play without Tyreek Hill in 2023?",
+        "validate": _fidelity_validator(),
+    },
+    {
+        "name": "[fidelity] 2023 passing leader top 5 numbers are from rows",
+        "question": "Top 5 QBs by passing yards in 2023",
+        "validate": _fidelity_validator(),
+    },
+    {
+        "name": "[fidelity] Mahomes vs Allen EPA numbers are from rows",
+        "question": "Compare Mahomes and Allen passing EPA 2024",
+        "validate": _fidelity_validator(),
+    },
+]
+
+
+# ===========================================================================
 # Suite registry — maps CLI-friendly names to test lists
 # ===========================================================================
 
@@ -451,6 +699,8 @@ SUITES = {
     "conversation": ("Conversation Context Tests", CONVERSATION_TESTS),
     "limitation": ("Limitation Transparency Tests", LIMITATION_TESTS),
     "safety": ("Safety & Edge Cases", SAFETY_TESTS),
+    "tier-shape": ("Tier-Shape Tests (block envelope)", TIER_SHAPE_TESTS),
+    "fidelity": ("Data Fidelity Tests (rich-block numbers from rows)", FIDELITY_TESTS),
 }
 
 
@@ -552,6 +802,8 @@ class TestHarness:
                     "sql": result.sql[:200] if result.sql else None,
                     "rows": len(result.rows) if result.rows else 0,
                     "analysis_snippet": (result.analysis or "")[:120] or None,
+                    "tier": getattr(result, "tier", None),
+                    "block_types": sorted(list(_block_types(getattr(result, "blocks", None)))),
                     "clarification": result.clarification,
                     "limitation": result.limitation,
                     "warning": result.warning,
@@ -697,6 +949,8 @@ class TestHarness:
                     print(f"    Rows: {d['rows']}")
                 if d.get("analysis_snippet"):
                     print(f"    Analysis: {d['analysis_snippet']}...")
+                if d.get("tier") is not None:
+                    print(f"    Tier: {d['tier']}  Blocks: {d.get('block_types')}")
                 if d.get("clarification"):
                     print(f"    Clarification: {d['clarification'][:120]}")
                 if d.get("limitation"):

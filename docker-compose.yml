@@ -1,13 +1,13 @@
 services:
   db:
     image: postgres:16-alpine
-    container_name: sportclaw-db
+    container_name: sportclaw-rebuild-db
     environment:
       POSTGRES_DB: sportclaw
       POSTGRES_USER: sportclaw
       POSTGRES_PASSWORD: sportclaw
     ports:
-      - "5432:5432"
+      - "5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro

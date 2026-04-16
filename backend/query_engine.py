@@ -99,6 +99,9 @@ class QueryResult:
     clarification: str | None = None
     limitation: str | None = None
     charts: list[dict] = field(default_factory=list)
+    # Phase 1 rebuild: block-based editorial content model
+    tier: str | None = None  # "lookup" | "analytical" | "editorial"
+    blocks: list[dict] = field(default_factory=list)
     warning: str | None = None
     error: str | None = None
 
@@ -211,11 +214,13 @@ class QueryEngine:
             # Step 4: Generate analysis
             if result.rows:
                 try:
-                    analysis_text, charts_list, self_check_warning = self._analyze_results(
+                    analysis_text, charts_list, tier, blocks, self_check_warning = self._analyze_results(
                         question, result.sql, result.columns, result.rows, ctx
                     )
                     result.analysis = analysis_text
                     result.charts = charts_list
+                    result.tier = tier
+                    result.blocks = blocks
                     if self_check_warning:
                         result.warning = self_check_warning
                     if ctx:
@@ -388,8 +393,19 @@ class QueryEngine:
         columns: list[str],
         rows: list[tuple],
         ctx: QueryLogContext | None = None,
-    ) -> tuple[str, list[dict], str | None]:
-        """Returns (analysis_text, charts_list, self_check_warning)."""
+    ) -> tuple[str, list[dict], str | None, list[dict], str | None]:
+        """Returns (analysis_text, charts_list, tier, blocks, self_check_warning).
+
+        Parses the [RESPONSE]{tier, blocks}[/RESPONSE] envelope emitted by the
+        analysis prompt, plus the trailing [SELF_CHECK: ...] tag. Reconstructs
+        `analysis_text` from answer/paragraph/pullquote blocks for backwards
+        compat with the log viewer and /q/[slug] cached pages. Extracts chart
+        descriptors from any `chart`-type blocks for backwards compat with
+        existing frontend chart rendering.
+
+        On malformed JSON, falls back to a single-paragraph block containing
+        the raw analysis text and tier="lookup".
+        """
         # Format results as a readable table (limit to first 30 rows for the prompt)
         display_rows = rows[:30]
         header = " | ".join(columns)
@@ -439,26 +455,111 @@ class QueryEngine:
 
         raw_text = response.content[0].text.strip()
 
-        # Parse self-check tag
+        # Parse self-check tag FIRST so the CONCERN reason is captured even
+        # when the envelope parse fails.
         self_check_warning = None
         if "[SELF_CHECK:" in raw_text:
             check_match = re.search(r"\[SELF_CHECK:\s*CONCERN:\s*(.+?)\]", raw_text)
             if check_match:
                 self_check_warning = check_match.group(1).strip()
-            # Strip the self-check tag from the analysis text
             raw_text = re.sub(r"\[SELF_CHECK:[^\]]*\]", "", raw_text).strip()
 
-        # Parse chart descriptors from [CHARTS]...[/CHARTS] block
-        charts_list = []
-        charts_match = re.search(r"\[CHARTS\](.*?)\[/CHARTS\]", raw_text, re.DOTALL)
-        if charts_match:
-            try:
-                charts_list = json.loads(charts_match.group(1).strip())
-                if not isinstance(charts_list, list):
-                    charts_list = []
-            except (json.JSONDecodeError, ValueError):
-                charts_list = []
-            # Strip the charts block from the analysis text
-            raw_text = re.sub(r"\[CHARTS\].*?\[/CHARTS\]", "", raw_text, flags=re.DOTALL).strip()
+        tier, blocks = self._parse_response_envelope(raw_text, ctx)
+        analysis_text = self._reconstruct_analysis(blocks, raw_text)
+        charts_list = self._extract_charts_from_blocks(blocks)
 
-        return raw_text, charts_list, self_check_warning
+        return analysis_text, charts_list, tier, blocks, self_check_warning
+
+    @staticmethod
+    def _parse_response_envelope(
+        raw_text: str,
+        ctx: QueryLogContext | None = None,
+    ) -> tuple[str, list[dict]]:
+        """Parse the [RESPONSE]{...}[/RESPONSE] envelope. On malformed JSON or
+        missing envelope, returns a lookup-tier fallback with a single paragraph
+        block containing the raw text."""
+        envelope_match = re.search(
+            r"\[RESPONSE\](.*?)\[/RESPONSE\]",
+            raw_text,
+            re.DOTALL,
+        )
+
+        def _fallback(reason: str) -> tuple[str, list[dict]]:
+            if ctx:
+                try:
+                    ctx.record_warning(f"Analysis envelope parse failed: {reason}")
+                except Exception:
+                    pass
+            text = raw_text.strip()
+            if not text:
+                text = "(analysis unavailable)"
+            return "lookup", [{"type": "paragraph", "text": text}]
+
+        if not envelope_match:
+            return _fallback("no [RESPONSE] tag")
+
+        body = envelope_match.group(1).strip()
+        # Tolerate code fences around the JSON
+        if body.startswith("```"):
+            body = re.sub(r"^```\w*\n?", "", body)
+            body = re.sub(r"\n?```$", "", body).strip()
+
+        try:
+            payload = json.loads(body)
+        except (json.JSONDecodeError, ValueError) as e:
+            return _fallback(f"json decode error: {e}")
+
+        if not isinstance(payload, dict):
+            return _fallback("payload not an object")
+
+        tier = payload.get("tier")
+        if tier not in ("lookup", "analytical", "editorial"):
+            return _fallback(f"invalid tier: {tier!r}")
+
+        blocks = payload.get("blocks")
+        if not isinstance(blocks, list) or not blocks:
+            return _fallback("blocks missing or empty")
+
+        # Light structural validation — each block must be a dict with a string type.
+        cleaned_blocks: list[dict] = []
+        for b in blocks:
+            if isinstance(b, dict) and isinstance(b.get("type"), str):
+                cleaned_blocks.append(b)
+        if not cleaned_blocks:
+            return _fallback("no valid blocks")
+
+        return tier, cleaned_blocks
+
+    @staticmethod
+    def _reconstruct_analysis(blocks: list[dict], fallback_text: str) -> str:
+        """Flatten answer/paragraph/pullquote/heading/dek block text into a
+        plain string for backwards compat with log viewer + /q/[slug] + cache.
+        Blank lines separate blocks."""
+        if not blocks:
+            return fallback_text.strip()
+
+        text_keys = {"answer", "heading", "dek", "paragraph", "pullquote"}
+        parts: list[str] = []
+        for b in blocks:
+            btype = b.get("type")
+            if btype in text_keys:
+                text = b.get("text")
+                if isinstance(text, str) and text.strip():
+                    parts.append(text.strip())
+        if not parts:
+            return fallback_text.strip()
+        return "\n\n".join(parts)
+
+    @staticmethod
+    def _extract_charts_from_blocks(blocks: list[dict]) -> list[dict]:
+        """Collect every `chart` block's inner ChartDescriptor for backwards
+        compat with the existing `response.charts` field consumed by the
+        frontend's chart heuristics layer."""
+        charts: list[dict] = []
+        for b in blocks:
+            if b.get("type") != "chart":
+                continue
+            chart = b.get("chart")
+            if isinstance(chart, dict) and chart.get("type") and chart.get("labelColumn"):
+                charts.append(chart)
+        return charts
