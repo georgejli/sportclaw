@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+
+<html class="light" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&amp;family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    "colors": {
+                        "on-primary": "#ffffff",
+                        "outline": "#727785",
+                        "surface-container": "#eeeee9",
+                        "secondary-fixed-dim": "#c8c6c5",
+                        "secondary": "#5f5e5e",
+                        "tertiary-fixed": "#a3f69c",
+                        "secondary-fixed": "#e5e2e1",
+                        "primary": "#0058be",
+                        "on-surface-variant": "#424754",
+                        "primary-container": "#2170e4",
+                        "surface-container-lowest": "#ffffff",
+                        "primary-fixed": "#d8e2ff",
+                        "on-secondary-fixed": "#1c1b1b",
+                        "on-secondary-fixed-variant": "#474746",
+                        "outline-variant": "#c2c6d6",
+                        "on-error": "#ffffff",
+                        "tertiary-container": "#358438",
+                        "inverse-on-surface": "#f1f1ec",
+                        "background": "#fafaf5",
+                        "surface-dim": "#dadad5",
+                        "on-primary-container": "#fefcff",
+                        "on-primary-fixed-variant": "#004395",
+                        "on-surface": "#1a1c19",
+                        "on-error-container": "#93000a",
+                        "surface-container-low": "#f4f4ef",
+                        "on-secondary": "#ffffff",
+                        "error-container": "#ffdad6",
+                        "secondary-container": "#e2dfde",
+                        "inverse-primary": "#adc6ff",
+                        "surface": "#fafaf5",
+                        "surface-tint": "#005ac2",
+                        "error": "#ba1a1a",
+                        "primary-fixed-dim": "#adc6ff",
+                        "surface-container-high": "#e8e8e4",
+                        "on-tertiary": "#ffffff",
+                        "on-tertiary-container": "#f7fff1",
+                        "on-primary-fixed": "#001a42",
+                        "inverse-surface": "#2f312e",
+                        "on-tertiary-fixed": "#002204",
+                        "surface-bright": "#fafaf5",
+                        "surface-variant": "#e2e3de",
+                        "tertiary-fixed-dim": "#88d982",
+                        "on-background": "#1a1c19",
+                        "on-secondary-container": "#636262",
+                        "on-tertiary-fixed-variant": "#005312",
+                        "surface-container-highest": "#e2e3de",
+                        "tertiary": "#186a22"
+                    },
+                    "borderRadius": {
+                        "DEFAULT": "0.125rem",
+                        "lg": "0.25rem",
+                        "xl": "0.5rem",
+                        "full": "0.75rem"
+                    },
+                    "fontFamily": {
+                        "headline": ["Newsreader", "serif"],
+                        "body": ["Inter", "sans-serif"],
+                        "label": ["Inter", "sans-serif"]
+                    }
+                },
+            },
+        }
+    </script>
+<style>
+        body { font-family: 'Inter', sans-serif; }
+        .newsreader { font-family: 'Newsreader', serif; }
+        .glass-nav { backdrop-filter: blur(24px); }
+        .material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 24; }
+        .tonal-shift { background: linear-gradient(180deg, rgba(244,244,239,1) 0%, rgba(250,250,245,1) 100%); }
+    </style>
+</head>
+<body class="bg-background text-on-surface">
+<!-- TopNavBar from Shared Components -->
+<nav class="fixed top-0 w-full z-50 bg-white/80 dark:bg-stone-900/80 backdrop-blur-xl shadow-sm dark:shadow-none no-border bg-stone-100/50 dark:bg-stone-800/50">
+<div class="flex justify-between items-center px-6 py-4 max-w-screen-2xl mx-auto">
+<div class="flex items-center gap-8">
+<span class="text-2xl font-bold tracking-tighter text-stone-900 dark:text-stone-100 font-serif newsreader">Synthetica</span>
+<div class="hidden md:flex gap-6 items-center">
+<a class="text-stone-500 dark:text-stone-400 hover:text-blue-500 transition-colors font-serif newsreader tracking-tight" href="#">Markets</a>
+<a class="text-stone-500 dark:text-stone-400 hover:text-blue-500 transition-colors font-serif newsreader tracking-tight" href="#">Research</a>
+<a class="text-blue-600 dark:text-blue-400 border-b-2 border-blue-600 hover:text-blue-500 transition-colors font-serif newsreader tracking-tight" href="#">Feed</a>
+<a class="text-stone-500 dark:text-stone-400 hover:text-blue-500 transition-colors font-serif newsreader tracking-tight" href="#">Profile</a>
+</div>
+</div>
+<div class="flex items-center gap-4">
+<div class="relative group hidden sm:block">
+<span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-outline text-sm">search</span>
+<input class="bg-surface-container-low border-none rounded-lg pl-10 pr-4 py-2 text-sm focus:ring-1 focus:ring-primary w-64 transition-all" placeholder="Search insights..." type="text"/>
+</div>
+<button class="text-stone-500 hover:text-blue-500 transition-colors">
+<span class="material-symbols-outlined" data-icon="notifications">notifications</span>
+</button>
+<button class="text-stone-500 hover:text-blue-500 transition-colors">
+<span class="material-symbols-outlined" data-icon="account_circle">account_circle</span>
+</button>
+</div>
+</div>
+</nav>
+<!-- SideNavBar (Suppressed for focused Editorial Feed view as per Relevance Check rule) -->
+<main class="pt-24 pb-16 px-6 max-w-5xl mx-auto">
+<!-- Feed Header -->
+<header class="mb-16 text-center md:text-left">
+<div class="flex flex-col md:flex-row md:items-end justify-between gap-4">
+<div>
+<p class="text-primary font-medium tracking-widest text-[0.65rem] uppercase mb-2">Intelligence Stream</p>
+<h1 class="text-5xl md:text-7xl font-headline newsreader font-extrabold tracking-tight text-on-background">Research &amp; <br/>Data Narratives</h1>
+</div>
+<div class="flex gap-2">
+<button class="bg-surface-container-highest px-4 py-2 rounded-full text-xs font-bold tracking-tight text-on-surface-variant flex items-center gap-2">
+<span class="material-symbols-outlined text-sm">filter_list</span>
+                        Latest
+                    </button>
+<button class="bg-surface-container-highest px-4 py-2 rounded-full text-xs font-bold tracking-tight text-on-surface-variant flex items-center gap-2">
+<span class="material-symbols-outlined text-sm">verified</span>
+                        Staff Only
+                    </button>
+</div>
+</div>
+<div class="h-[1px] bg-outline-variant/20 mt-8 w-full"></div>
+</header>
+<!-- Narrative Feed List -->
+<div class="space-y-24">
+<!-- Narrative Card 1: Featured -->
+<article class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+<div class="lg:col-span-7">
+<div class="aspect-video bg-surface-container-low rounded-xl overflow-hidden relative group">
+<img alt="Data visualization chart" class="w-full h-full object-cover grayscale group-hover:grayscale-0 transition-all duration-700" data-alt="minimalist architectural visualization of complex data nodes connected by glowing lines on a muted stone background" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAWfvPybDcPEtgaHyg-ybzexJYdJA4_6avkFn7TghuNSnQSm4qr4FdZYnU9P1seUrJXlRTlKw3VxpYL5tCbVssH1L93vhhrZZQxZQ52TyD8lrX-g78h2bHLwxgPcGAfF1kLFK4cfdQNmEcG6sMgsvM5SXt2cigiUTz7DELPtxbMK97-M-9pMsq356L8U_Dq49L5BdnDlWdeRqn73eR_HxrmAJzSCt4mnf7Syqu0Bdkku2pfUewz1e4e2DfWaffZiAnAVtPzg3nnMbM"/>
+<div class="absolute inset-0 bg-gradient-to-t from-surface-container-low/80 to-transparent opacity-40"></div>
+<!-- Key Chart Overlay Simulated -->
+<div class="absolute bottom-6 left-6 right-6 p-4 glass-nav rounded-lg shadow-sm">
+<div class="flex items-center justify-between mb-2">
+<span class="text-[10px] font-bold uppercase tracking-widest text-primary">Synthetica AI Model V.4</span>
+<span class="text-[10px] text-outline">Confidence: 98.4%</span>
+</div>
+<div class="h-12 flex items-end gap-1">
+<div class="w-full bg-primary/20 h-[30%] rounded-t-sm"></div>
+<div class="w-full bg-primary/20 h-[45%] rounded-t-sm"></div>
+<div class="w-full bg-primary/20 h-[70%] rounded-t-sm"></div>
+<div class="w-full bg-primary h-[90%] rounded-t-sm"></div>
+<div class="w-full bg-primary/20 h-[60%] rounded-t-sm"></div>
+</div>
+</div>
+</div>
+</div>
+<div class="lg:col-span-5 flex flex-col h-full justify-between py-2">
+<div>
+<div class="flex items-center gap-3 mb-4">
+<span class="bg-tertiary-container text-on-tertiary-container text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-widest">Prediction Market</span>
+<span class="text-outline text-[10px] uppercase font-bold tracking-widest">12 min read</span>
+</div>
+<h2 class="text-3xl md:text-4xl font-headline newsreader font-bold leading-tight mb-4 text-on-background hover:text-primary transition-colors cursor-pointer">The Asymmetry of Momentum: Why Early Markets Are Mispricing Quarter 3 Injuries.</h2>
+<p class="text-on-surface-variant text-sm leading-relaxed font-body mb-6">Our latest synthetic analysis reveals a divergence between public sentiment and actual physiological data trends across elite performance tiers.</p>
+</div>
+<div class="pt-6 border-t border-outline-variant/20 flex items-center justify-between">
+<div class="flex items-center gap-3">
+<div class="w-8 h-8 rounded-full bg-surface-container-highest overflow-hidden">
+<img alt="Author avatar" class="w-full h-full object-cover" data-alt="professional portrait of a researcher with glasses in a soft lit studio environment" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBOpLcQJXcBM1NNXI5FWmg4oCwWa48YsELkbjQuiHQTxNpUDEf6THwy1LJm0vKEVd-XwKhv2OlWX2YYLjwtpK_7O2zljEjQDIenfe75wOG3aRVNHwGonJXqp0IEEbU33P_zSo7OGpgYq1ULMKo5ECLf7MRbnCC5Ao44nROeKXJoH8Ph4uyqkegOC78TwBsIiipB0hwGI2CQaJNqi5NP4Rvaztq4NfL_oQs9dbB-MTd5N4tyVzg-mR2iF6yCJXUYpWiNBmXLQ745ZxU"/>
+</div>
+<div>
+<p class="text-xs font-bold text-on-background">Dr. Elena Thorne</p>
+<p class="text-[10px] text-outline">Lead Quantitative Analyst</p>
+</div>
+</div>
+<div class="text-right">
+<p class="text-[10px] font-bold uppercase tracking-tighter text-outline mb-1">Credibility Score</p>
+<div class="flex items-center gap-1 justify-end">
+<span class="text-sm font-headline italic font-bold text-tertiary">94.2</span>
+<span class="material-symbols-outlined text-tertiary text-xs" style="font-variation-settings: 'FILL' 1;">verified</span>
+</div>
+</div>
+</div>
+</div>
+</article>
+<!-- Narrative Card 2 -->
+<article class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+<div class="lg:col-span-5 order-2 lg:order-1 flex flex-col h-full justify-between py-2">
+<div>
+<div class="flex items-center gap-3 mb-4">
+<span class="bg-surface-container-highest text-on-surface-variant text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-widest">Deep Dive</span>
+<span class="text-outline text-[10px] uppercase font-bold tracking-widest">8 min read</span>
+</div>
+<h2 class="text-3xl md:text-4xl font-headline newsreader font-bold leading-tight mb-4 text-on-background hover:text-primary transition-colors cursor-pointer">Quantifying the 'Home Field Advantage' in the Digital Era.</h2>
+<p class="text-on-surface-variant text-sm leading-relaxed font-body mb-6">Is physical proximity still a factor? Using Synthetica's spatial engine to map travel fatigue against crowd noise resonance variables.</p>
+</div>
+<div class="pt-6 border-t border-outline-variant/20 flex items-center justify-between">
+<div class="flex items-center gap-3">
+<div class="w-8 h-8 rounded-full bg-surface-container-highest overflow-hidden">
+<img alt="Author avatar" class="w-full h-full object-cover" data-alt="closeup of a young man with focused expression in a dark high tech room" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBgMvdIpQFyndfaVWo9BcK5OPG7l-DylDkicITLKPxnhq7Wk1kg9bz063yWFYGY3mmJdseTsNeNqdzzmvMZGAAQ5c9t093p5ln18AZJpSlXLFkBH_7Hq97ENRxeZWWhNv_Q8cH3UMDeqBk3w9p8Cysfk3UPfeol0PQv7cgt7fclQH4tdAZHIMkw2dcdQwkGqTQV5skbrMKP-LtPN9USUf-21Mws-v1eClLgjaVMg-GH5DJ92vRh2iHRL4HOKN9XnIIHPCO8VGSYUMU"/>
+</div>
+<div>
+<p class="text-xs font-bold text-on-background">Marcus Vane</p>
+<p class="text-[10px] text-outline">Spatial Data Architect</p>
+</div>
+</div>
+<div class="text-right">
+<p class="text-[10px] font-bold uppercase tracking-tighter text-outline mb-1">Credibility Score</p>
+<div class="flex items-center gap-1 justify-end">
+<span class="text-sm font-headline italic font-bold text-tertiary">89.5</span>
+<span class="material-symbols-outlined text-tertiary text-xs" style="font-variation-settings: 'FILL' 1;">verified</span>
+</div>
+</div>
+</div>
+</div>
+<div class="lg:col-span-7 order-1 lg:order-2">
+<div class="aspect-video bg-surface-container-low rounded-xl overflow-hidden relative group">
+<img alt="Heatmap data visualization" class="w-full h-full object-cover grayscale group-hover:grayscale-0 transition-all duration-700" data-alt="abstract circular heatmap with flowing organic orange and blue gradients representing intensity and frequency" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAnzgt6s6LaM7rq-IE7_fbztDu9Uj7x52KUM1PpQ4TBjMGxZYudEPnakZxhV7ldl5UUvkZG-XTqU9mamIOxkUiaMKKbRc7kO65-y8e61ymulIKtDhLeS17a9IoIcXAJ0aa23QVnEhI6tPBdzoFULY4asl06pQBBAocJ6htL2bqyfb6GkT7oFU0_BfgrJlnByu86zJ2AF-xvC2TRjgjfIXz0tdfCvv_YzFkRpTXgmhCJwuRmOFQT3c0_PdSOCTTiCRuM6p5RRr94eZE"/>
+<div class="absolute inset-0 bg-primary/5 mix-blend-multiply opacity-0 group-hover:opacity-100 transition-opacity"></div>
+</div>
+</div>
+</article>
+<!-- Small Editorial Grid Section -->
+<section class="pt-16 border-t border-outline-variant/20">
+<div class="grid grid-cols-1 md:grid-cols-3 gap-12">
+<!-- Item 3 -->
+<div class="flex flex-col">
+<div class="aspect-square bg-surface-container-low rounded-lg mb-6 overflow-hidden">
+<img alt="Abstract data lines" class="w-full h-full object-cover grayscale" data-alt="close-up of intricate laser-cut paper patterns with high contrast light and shadows" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCy3Bv7jE9iewUYVdeBmiEZI7R3x3HIYBcjEdjQ_u3EZPySiQvopx78jEhkPtd5pjVEJ7QFX15ErNe7xBv4OmuDoKMuTLzFJWds9EqKMxjCqWO49WdqQBtVEzsuANAPNiZyIKi9GDNlTlMxqaYL-fjaJwQLSF7qbkTl6OGZQhiCf3YgcZ9FNxerVgOljifxAHaRaSPwYKxmKZtN-HzOuTlU0ydJvj9VR4mBc5taQ1YeMzU88WJy-0HKdaMScrCLdT9EN3M0FLsbTC4"/>
+</div>
+<span class="text-[10px] font-bold text-primary uppercase tracking-widest mb-3">Injury Analysis</span>
+<h3 class="text-xl font-headline newsreader font-bold mb-4 text-on-background">ACL Recovery Timelines: The 2024 Benchmark Report.</h3>
+<div class="mt-auto flex items-center justify-between">
+<p class="text-[10px] font-bold text-on-surface">Staff Research</p>
+<span class="text-[10px] text-outline">CR: 99.1</span>
+</div>
+</div>
+<!-- Item 4 -->
+<div class="flex flex-col">
+<div class="aspect-square bg-surface-container-low rounded-lg mb-6 overflow-hidden">
+<img alt="Network graph" class="w-full h-full object-cover grayscale" data-alt="a complex geometric network structure floating in a void with soft blue lighting" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAbeAswxbcXsl-iZDkm9vbbFAiE-XjSfazNKZ0WfW10a_LSR-qJZJvfdUy3giUlDRgTzyi0bJ3sZCE7FJ71oQs4EvO3NvwzAPThLAeTNZQk08zrw8WVQ0a7tWj6elwpvYNdVZ4Gl5MKfRL2KFr0TEEohNyK6NIvBSuOEQWeMaSYxKKlNdFaDzdnrvQoUbRKLzDCNBGBlZo8WtWUnack_ftez6LnrgEXOsuwUr8TuP8Bl42ZtVo_aU1U6O66c2QCLBGI5ctWMJWaOWA"/>
+</div>
+<span class="text-[10px] font-bold text-primary uppercase tracking-widest mb-3">Economic Shift</span>
+<h3 class="text-xl font-headline newsreader font-bold mb-4 text-on-background">The Liquidity Crisis in Niche Sport Prediction Pools.</h3>
+<div class="mt-auto flex items-center justify-between">
+<p class="text-[10px] font-bold text-on-surface">Julian Aris</p>
+<span class="text-[10px] text-outline">CR: 82.3</span>
+</div>
+</div>
+<!-- Item 5 -->
+<div class="flex flex-col">
+<div class="aspect-square bg-surface-container-low rounded-lg mb-6 overflow-hidden">
+<img alt="Statistical scatter plot" class="w-full h-full object-cover grayscale" data-alt="minimalist macro photography of water droplets on a dark mesh surface with precise reflections" src="https://lh3.googleusercontent.com/aida-public/AB6AXuARqR3jWL4OHQJHG7fMLyWH1i3EZC1OFFCWojOobZBaEcDxAb1h9ndknQIn-R9k4tOU2fDocCm7CI4JlBMKCuhGl95JmJBDkn8CDNZJQ9YeOlBjGSogkU-voD87UMbFB-C7tVA4KgpF2d4ABo6-wNGMb5HEd4wbLG9OmzfF5JOgphdvBpPAgxzXdgGmcxFIdSGSJLEPfV07glbeXhlHYoeusqri1as-jUavix84vArridk9dgYO78oFKh4SIxE5QU0B7E_rZcYF8ZQ"/>
+</div>
+<span class="text-[10px] font-bold text-primary uppercase tracking-widest mb-3">Performance</span>
+<h3 class="text-xl font-headline newsreader font-bold mb-4 text-on-background">Synthetically Simulated Fatigue vs. Actual Court Output.</h3>
+<div class="mt-auto flex items-center justify-between">
+<p class="text-[10px] font-bold text-on-surface">Sarah Cho</p>
+<span class="text-[10px] text-outline">CR: 88.9</span>
+</div>
+</div>
+</div>
+</section>
+</div>
+<!-- Footer / Pagination -->
+<footer class="mt-24 pt-12 border-t border-outline-variant/10 text-center">
+<button class="px-8 py-3 bg-primary text-on-primary rounded-lg text-xs font-bold tracking-widest uppercase hover:opacity-90 transition-all shadow-md">
+                Load More Narratives
+            </button>
+<p class="mt-8 text-[10px] text-outline uppercase tracking-[0.2em]">End of Narrative Stream — Synthetica Intelligence © 2024</p>
+</footer>
+</main>
+<!-- Floating Action Button - Only for Feed Context -->
+<button class="fixed bottom-8 right-8 w-14 h-14 bg-gradient-to-br from-primary to-primary-container text-on-primary rounded-full shadow-2xl flex items-center justify-center group hover:scale-110 transition-transform z-40">
+<span class="material-symbols-outlined text-2xl" data-icon="edit">edit</span>
+<div class="absolute right-16 bg-on-background text-background px-3 py-1 rounded text-[10px] font-bold uppercase tracking-widest whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity">
+            Write Narrative
+        </div>
+</button>
+</body></html>

@@ -4,9 +4,9 @@ interface UserMessageProps {
 
 export default function UserMessage({ content }: UserMessageProps) {
   return (
-    <div className="flex justify-end">
-      <div className="max-w-[80%] rounded-2xl bg-primary px-4 py-2.5 text-primary-foreground">
-        <p className="text-sm">{content}</p>
+    <div className="flex justify-end w-full">
+      <div className="bg-surface-container-high p-5 md:p-6 rounded-xl max-w-lg italic font-serif text-on-surface leading-relaxed shadow-sm">
+        <p>&ldquo;{content}&rdquo;</p>
       </div>
     </div>
   );

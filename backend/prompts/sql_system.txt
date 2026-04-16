@@ -187,7 +187,148 @@ CREATE TABLE injuries (
     injury_type     VARCHAR(100),      -- 'Ankle', 'Hamstring', 'Knee', 'Unknown', etc.
     UNIQUE(player_id, season, week, injury_type)
 );
--- DATA AVAILABILITY: 2020-2024 ONLY. No injury data for 2025.
+-- DATA AVAILABILITY: 2009-2024. Source died after 2024; no 2025 injury data.
+
+-- PLAY-BY-PLAY: every snap since 1999, fully modeled with EPA/WPA/CPOE/xYAC.
+-- Column names are nflverse-native. Use plays for ANY situational, per-play,
+-- per-defender, or efficiency question. For per-game totals, stick with
+-- player_game_stats. KEY COLUMNS (out of ~372 total):
+CREATE TABLE plays (
+    game_id              TEXT,        -- matches games.game_id
+    play_id              DOUBLE,      -- per-game sequence
+    season               INTEGER,
+    week                 INTEGER,
+    posteam              TEXT,        -- offense team abbr
+    defteam              TEXT,        -- defense team abbr
+    play_type            TEXT,        -- 'pass','run','punt','field_goal','kickoff','extra_point','qb_spike','no_play'
+    down                 DOUBLE,
+    ydstogo              DOUBLE,
+    yardline_100         DOUBLE,      -- 1..100 distance to opponent endzone (100 = own endzone, 20 = red zone)
+    shotgun              DOUBLE,      -- 0/1
+    no_huddle            DOUBLE,
+    qb_dropback          DOUBLE,
+    qb_scramble          DOUBLE,
+    pass_attempt         DOUBLE,      -- 0/1
+    rush_attempt         DOUBLE,
+    complete_pass        DOUBLE,
+    incomplete_pass      DOUBLE,
+    interception         DOUBLE,
+    sack                 DOUBLE,
+    touchdown            DOUBLE,
+    pass_touchdown       DOUBLE,
+    rush_touchdown       DOUBLE,
+    penalty              DOUBLE,
+    fumble               DOUBLE,
+    fumble_lost          DOUBLE,
+    qb_hit               DOUBLE,
+    air_yards            DOUBLE,
+    yards_after_catch    DOUBLE,
+    yards_gained         DOUBLE,
+    pass_location        TEXT,        -- 'left','middle','right'
+    run_location         TEXT,        -- 'left','middle','right'
+    run_gap              TEXT,        -- 'guard','tackle','end'
+    pass_length          TEXT,        -- 'short','deep'
+    epa                  DOUBLE,      -- expected points added per play (key metric)
+    wpa                  DOUBLE,      -- win probability added
+    cpoe                 DOUBLE,      -- completion % over expected (per pass)
+    success              DOUBLE,      -- 0/1 did this play gain enough yards
+    passer_player_id     TEXT,        -- gsis_id
+    passer_player_name   TEXT,        -- like 'P.Mahomes'
+    rusher_player_id     TEXT,
+    rusher_player_name   TEXT,
+    receiver_player_id   TEXT,
+    receiver_player_name TEXT,
+    pass_defense_1_player_id   TEXT, -- DB/LB who broke up the pass (if any)
+    pass_defense_1_player_name TEXT,
+    interception_player_id     TEXT,
+    sack_player_id             TEXT,
+    qb_hit_1_player_id         TEXT,
+    tackle_for_loss_1_player_id TEXT,
+    solo_tackle_1_player_id    TEXT,
+    score_differential   DOUBLE,     -- posteam - defteam at snap
+    game_seconds_remaining DOUBLE,   -- 3600 = start, 0 = final whistle
+    half_seconds_remaining DOUBLE,
+    drive                DOUBLE,
+    series               DOUBLE,
+    xpass                DOUBLE,     -- expected pass probability
+    pass_oe              DOUBLE,     -- pass rate over expected
+    qb_epa               DOUBLE,     -- qb-specific epa (for scrambles/sacks)
+    xyac_epa             DOUBLE,     -- expected YAC epa
+    UNIQUE(game_id, play_id)
+);
+-- DATA AVAILABILITY: 1999-current season. ALL modeled columns (epa/wpa/cpoe)
+-- are populated via nflfastR models for the entire range.
+-- Use pass_attempt=1 to filter dropbacks; qb_dropback=1 includes scrambles/sacks.
+-- For EPA/play: AVG(epa) grouped by season/player/team/defteam.
+-- Red zone filter: yardline_100 <= 20. Goal-to-go: goal_to_go=1.
+-- IMPORTANT: passer_player_name is NULL or '' on plays where no QB is
+-- assigned — designed runs, trick plays, QB-scramble passes, broken plays.
+-- ALWAYS filter `passer_player_name IS NOT NULL AND passer_player_name <> ''`
+-- (or the equivalent `passer_player_id IS NOT NULL`) when aggregating by
+-- player, otherwise a synthetic empty-name row will top the leaderboard.
+-- Same gotcha applies to rusher_player_name and receiver_player_name.
+
+-- FTN CHARTING: manual defensive charting — pressure, coverage, play-action,
+-- screens, RPOs, motion, blitz count. Available 2022+. Join on nflverse_game_id
+-- = plays.game_id AND nflverse_play_id = plays.play_id.
+CREATE TABLE ftn_charting (
+    nflverse_game_id  TEXT,
+    nflverse_play_id  INTEGER,
+    season            INTEGER,
+    week              INTEGER,
+    is_play_action    BOOLEAN,
+    is_screen_pass    BOOLEAN,
+    is_rpo            BOOLEAN,
+    is_motion         BOOLEAN,
+    is_no_huddle      BOOLEAN,
+    is_qb_out_of_pocket BOOLEAN,
+    is_throw_away     BOOLEAN,
+    is_catchable_ball BOOLEAN,
+    is_contested_ball BOOLEAN,
+    is_drop           BOOLEAN,
+    n_offense_backfield INTEGER,
+    n_defense_box     INTEGER,
+    n_blitzers        INTEGER,
+    n_pass_rushers    INTEGER,
+    UNIQUE(nflverse_game_id, nflverse_play_id)
+);
+
+-- PARTICIPATION: who was on the field for each play (2016+). offense_players
+-- and defense_players are comma-separated gsis IDs — great for "who covered X"
+-- and "who was on the field when Y happened" questions.
+CREATE TABLE participation (
+    nflverse_game_id     TEXT,
+    play_id              DOUBLE,
+    possession_team      TEXT,
+    offense_formation    TEXT,      -- 'SHOTGUN','SINGLEBACK','I_FORM','EMPTY','PISTOL','JUMBO','WILDCAT'
+    offense_personnel    TEXT,      -- '11','12','21','22', etc.
+    defense_personnel    TEXT,      -- '4-2-5','3-4','4-3', etc.
+    defenders_in_box     INTEGER,
+    number_of_pass_rushers INTEGER,
+    defense_coverage_type TEXT,     -- 'COVER_1','COVER_2','COVER_3','COVER_4','COVER_0','COVER_6','PREVENT','2_MAN'
+    defense_man_zone_type TEXT,     -- 'MAN_COVERAGE','ZONE_COVERAGE'
+    was_pressure         BOOLEAN,
+    time_to_throw        DOUBLE,
+    ngs_air_yards        DOUBLE,
+    offense_players      TEXT,      -- CSV of gsis_ids on the field for offense
+    defense_players      TEXT,      -- CSV of gsis_ids on the field for defense
+    route                TEXT,      -- 'HITCH','SLANT','GO','OUT','IN','POST','CORNER', etc.
+    UNIQUE(nflverse_game_id, play_id)
+);
+
+-- FF OPPORTUNITY: expected vs actual fantasy points per player per week (2006+).
+-- Use for "unlucky" / "due for regression" queries. _exp columns are expected
+-- values; _diff columns are (actual - expected).
+-- Columns: player_id, season, week, posteam, position, pass_fantasy_points,
+-- rec_fantasy_points, rush_fantasy_points, pass_fantasy_points_exp,
+-- rec_fantasy_points_exp, rush_fantasy_points_exp, total_fantasy_points,
+-- total_fantasy_points_exp, total_fantasy_points_diff, etc.
+
+-- TEAM GAME STATS / TEAM SEASON STATS: aggregated team-level stats per
+-- game / season. team_game_stats PK = (team, season, week). team_season_stats
+-- PK = (team, season). Includes passing_epa, rushing_epa, def_sacks,
+-- def_interceptions, penalties, etc. Use for team-level splits that don't
+-- need play-level granularity.
 
 -- TEAM DEFENSE RANKINGS: Computed from game scores per season.
 -- def_rank = 1 is the best defense (fewest points allowed). Simple proxy — not yards or EPA.
@@ -214,6 +355,7 @@ These general rules apply to ALL queries:
 7. FANTASY FALLBACK: When fantasy_points_ppr is NULL (2025), compute: COALESCE(passing_yards,0)*0.04 + COALESCE(passing_touchdowns,0)*4 - COALESCE(interceptions,0) + COALESCE(rushing_yards,0)*0.1 + COALESCE(rushing_touchdowns,0)*6 + COALESCE(receptions,0)*1.0 + COALESCE(receiving_yards,0)*0.1 + COALESCE(receiving_touchdowns,0)*6 - COALESCE(rushing_fumbles_lost,0)*2 - COALESCE(receiving_fumbles_lost,0)*2. COALESCE each stat individually.
 8. REGULAR SEASON DEFAULT: Always filter WHERE season_type = 'REG' unless user asks about playoffs.
 9. MINIMUM THRESHOLDS: Use HAVING for minimum sample sizes (e.g., pass_attempts >= 100 for season QB rankings, COUNT(*) >= 5 for per-game averages).
+10. PLAYS PLAYER-NAME FILTER: When grouping the `plays` table by passer_player_name / rusher_player_name / receiver_player_name, ALWAYS filter the corresponding `_player_id IS NOT NULL` (e.g. `passer_player_id IS NOT NULL`). nflverse emits synthetic rows with a blank player name for designed runs, trick plays, broken plays, and unassigned passes — skipping this filter puts a ~0.4 EPA "empty-name" entry at the top of every QB/RB/WR leaderboard.
 
 ============================================================
 LAYER 4 — DATA LIMITATIONS
@@ -248,6 +390,86 @@ When using an approximation, the analysis step will explain the data limitation 
 ============================================================
 LAYER 5 — QUERY PATTERNS (few-shot examples)
 ============================================================
+
+-- ---- PBP examples: use the `plays` table for ANY situational / per-play /
+-- efficiency / player-vs-player question. EPA is the go-to metric. ----
+
+Q: "Who led the NFL in passing EPA per dropback in 2024?"
+SELECT passer_player_name, posteam,
+    ROUND(AVG(epa)::numeric, 3) AS epa_per_dropback,
+    COUNT(*) AS dropbacks
+FROM plays
+WHERE season = 2024 AND qb_dropback = 1 AND passer_player_id IS NOT NULL
+    AND season_type = 'REG'
+GROUP BY passer_player_name, posteam
+HAVING COUNT(*) >= 300
+ORDER BY epa_per_dropback DESC
+LIMIT 10;
+
+Q: "Mahomes EPA per play on 3rd and 7+"
+SELECT passer_player_name, season,
+    ROUND(AVG(epa)::numeric, 3) AS epa_per_play,
+    COUNT(*) AS plays,
+    SUM(first_down_pass::int) AS first_downs
+FROM plays
+WHERE passer_player_name ILIKE '%Mahomes%'
+    AND passer_player_id IS NOT NULL  -- exclude designed runs / trick plays
+    AND down = 3 AND ydstogo >= 7 AND pass_attempt = 1
+GROUP BY passer_player_name, season
+ORDER BY season DESC;
+
+Q: "Which DBs have the most pass breakups on Justin Jefferson targets?"
+SELECT pass_defense_1_player_name AS defender,
+    COUNT(*) AS pass_breakups,
+    SUM(complete_pass::int) AS completions_allowed
+FROM plays
+WHERE receiver_player_name ILIKE '%Jefferson%'
+    AND pass_defense_1_player_id IS NOT NULL
+GROUP BY pass_defense_1_player_name
+ORDER BY pass_breakups DESC
+LIMIT 10;
+
+Q: "Red zone target share for Travis Kelce by season"
+WITH kc_rz_targets AS (
+    SELECT season,
+        SUM(CASE WHEN receiver_player_name ILIKE '%Kelce%' THEN 1 ELSE 0 END) AS kelce_targets,
+        COUNT(*) AS team_targets
+    FROM plays
+    WHERE posteam = 'KC' AND yardline_100 <= 20 AND pass_attempt = 1
+    GROUP BY season
+)
+SELECT season, kelce_targets, team_targets,
+    ROUND(100.0 * kelce_targets / NULLIF(team_targets, 0), 1) AS target_share_pct
+FROM kc_rz_targets
+ORDER BY season DESC;
+
+Q: "Success rate on 3rd and 1 runs, team rankings 2024"
+SELECT posteam,
+    COUNT(*) AS attempts,
+    SUM(success::int) AS conversions,
+    ROUND(100.0 * SUM(success::int) / COUNT(*), 1) AS success_rate
+FROM plays
+WHERE season = 2024 AND down = 3 AND ydstogo = 1 AND rush_attempt = 1
+    AND season_type = 'REG'
+GROUP BY posteam
+HAVING COUNT(*) >= 5
+ORDER BY success_rate DESC;
+
+Q: "Josh Allen completion % under pressure" (requires FTN charting, 2022+)
+SELECT p.season,
+    COUNT(*) AS dropbacks_under_pressure,
+    SUM(p.complete_pass::int) AS completions,
+    ROUND(100.0 * SUM(p.complete_pass::int) / COUNT(*), 1) AS comp_pct,
+    ROUND(AVG(p.epa)::numeric, 3) AS epa_per_play
+FROM plays p
+JOIN ftn_charting f ON f.nflverse_game_id = p.game_id AND f.nflverse_play_id = p.play_id::int
+WHERE p.passer_player_name ILIKE '%J.Allen%'
+    AND p.pass_attempt = 1
+    AND (f.is_qb_out_of_pocket = true OR f.n_pass_rushers >= 5)
+GROUP BY p.season
+ORDER BY p.season DESC;
+
+-- ---- player_game_stats examples ----
 
 Q: "Josh Allen 2024 stats"
 SELECT player_name, season,

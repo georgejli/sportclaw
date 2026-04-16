@@ -11,12 +11,14 @@ interface DataChartProps {
   config: ChartConfig;
 }
 
+// Aligned with the Synthetica V4 palette in globals.css. Primary = #0058be,
+// Primary Fixed Dim = #adc6ff, Tertiary = #186a22, Outline = #727785.
 const CHART_COLORS = [
-  "hsl(210, 70%, 50%)",
-  "hsl(150, 60%, 45%)",
-  "hsl(350, 65%, 55%)",
-  "hsl(40, 70%, 50%)",
-  "hsl(270, 50%, 55%)",
+  "#0058be",
+  "#adc6ff",
+  "#186a22",
+  "#727785",
+  "#c2c6d6",
 ];
 
 const NIVO_THEME = {

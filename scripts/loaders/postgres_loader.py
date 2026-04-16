@@ -1,5 +1,6 @@
 """Generic Postgres loader with upsert (INSERT ON CONFLICT UPDATE) logic."""
 
+import io
 import os
 
 import numpy as np
@@ -67,13 +68,15 @@ class PostgresLoader:
         """Generic upsert: INSERT ... ON CONFLICT (conflict_cols) DO UPDATE SET ...
 
         If update_cols is None, updates ALL columns except conflict_cols.
+        If conflict_cols is empty, plain INSERT (no ON CONFLICT clause).
         Returns number of rows upserted.
         """
         if df.empty:
             return 0
 
         # Deduplicate on conflict columns to avoid "cannot affect row a second time"
-        df = df.drop_duplicates(subset=conflict_cols, keep="last")
+        if conflict_cols:
+            df = df.drop_duplicates(subset=conflict_cols, keep="last")
 
         columns = list(df.columns)
 
@@ -83,18 +86,30 @@ class PostgresLoader:
         # Replace NaN/NaT with None for Postgres
         df = df.replace({np.nan: None, pd.NaT: None})
 
-        # Build SQL
-        col_list = ", ".join(columns)
-        conflict_list = ", ".join(conflict_cols)
-        update_set = ", ".join(f"{c} = EXCLUDED.{c}" for c in update_cols)
+        # Build SQL. Double-quote every column name so Postgres reserved
+        # words like `desc` (used in the plays play-description column) don't
+        # break the statement. nflverse ships several reserved words across
+        # its schemas — quoting universally is the only safe general fix.
+        def q(c): return f'"{c}"'
+        col_list = ", ".join(q(c) for c in columns)
+        conflict_list = ", ".join(q(c) for c in conflict_cols)
+        update_set = ", ".join(f"{q(c)} = EXCLUDED.{q(c)}" for c in update_cols)
 
-        # Only add updated_at if the table likely has it
-        # (draft_picks and combine_results only have created_at)
-        tables_without_updated_at = {"draft_picks", "combine_results", "news_items", "trades", "data_sync_log"}
+        # Only add updated_at if the table actually has it. The new nflverse
+        # tables use nflverse-native column names only — no created_at/updated_at.
+        tables_without_updated_at = {
+            "draft_picks", "combine_results", "news_items", "trades", "data_sync_log",
+            # Rebuild-era tables (nflverse-native columns only):
+            "rosters", "rosters_weekly", "officials", "ftn_charting", "participation",
+            "ff_opportunity", "team_game_stats", "team_season_stats", "plays",
+            "contracts",
+        }
         if update_set and table not in tables_without_updated_at:
-            update_set += ", updated_at = NOW()"
+            update_set += ', "updated_at" = NOW()'
 
-        if update_set:
+        if not conflict_cols:
+            sql = f"INSERT INTO {table} ({col_list}) VALUES %s"
+        elif update_set:
             sql = f"""
                 INSERT INTO {table} ({col_list})
                 VALUES %s
@@ -116,12 +131,118 @@ class PostgresLoader:
         return len(rows)
 
     # ------------------------------------------------------------------
+    # Bulk COPY path — dramatically faster than upsert for first-time loads.
+    # Used by the plays ingest (1.3M rows for 1999–present).
+    # ------------------------------------------------------------------
+
+    def bulk_copy(self, table: str, df: pd.DataFrame) -> int:
+        """Load DataFrame into `table` using Postgres COPY FROM STDIN.
+
+        Much faster than execute_values for large empty-table ingests.
+        The target table must have no conflicting rows — this performs a raw
+        INSERT with no conflict handling. Use upsert() for re-runs.
+
+        Handles a common pandas/Polars trap: columns with missing values get
+        promoted to float64, so a whole-number integer like 61 arrives as 61.0.
+        We query the target table's column types and cast float → int string
+        for any column whose target type is integer/bigint/smallint.
+        """
+        if df.empty:
+            return 0
+
+        # Look up target column types so we can coerce floats to ints cleanly.
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT column_name, data_type
+                FROM information_schema.columns
+                WHERE table_name = %s
+                """,
+                (table,),
+            )
+            pg_types = {name: dtype for name, dtype in cur.fetchall()}
+
+        int_cols = {
+            c
+            for c, t in pg_types.items()
+            if t in ("integer", "bigint", "smallint")
+        }
+
+        # Nulls must be \N in the COPY stream
+        df = df.replace({np.nan: None, pd.NaT: None})
+        columns = list(df.columns)
+        col_list = ", ".join(f'"{c}"' for c in columns)
+
+        buf = io.StringIO()
+        for row in df.itertuples(index=False, name=None):
+            fields = []
+            for col, v in zip(columns, row):
+                if v is None:
+                    fields.append("\\N")
+                    continue
+                # Coerce whole-number floats to ints for integer target columns
+                if col in int_cols and isinstance(v, float):
+                    if v != v:  # NaN safety
+                        fields.append("\\N")
+                        continue
+                    v = int(v)
+                s = str(v)
+                # Escape backslash, tab, newline, carriage return
+                s = (
+                    s.replace("\\", "\\\\")
+                     .replace("\t", "\\t")
+                     .replace("\n", "\\n")
+                     .replace("\r", "\\r")
+                )
+                fields.append(s)
+            buf.write("\t".join(fields))
+            buf.write("\n")
+        buf.seek(0)
+
+        with self.conn.cursor() as cur:
+            cur.copy_expert(
+                f"COPY {table} ({col_list}) FROM STDIN WITH (FORMAT text, NULL '\\N')",
+                buf,
+            )
+        self.conn.commit()
+        return len(df)
+
+    def table_empty(self, table: str) -> bool:
+        with self.conn.cursor() as cur:
+            cur.execute(f"SELECT EXISTS (SELECT 1 FROM {table} LIMIT 1)")
+            return not cur.fetchone()[0]
+
+    def backfill_team_game_stats_game_id(self) -> int:
+        """Populate team_game_stats.game_id from games via (season, week, team).
+
+        nflverse ships game_id inconsistently across seasons in load_team_stats.
+        Since games.game_id is the same nflverse string ID and team_game_stats
+        rows map 1:1 to games by (season, week, team), we can backfill every
+        missing value in a single UPDATE. Returns the number of rows updated.
+        """
+        sql = """
+            UPDATE team_game_stats tgs
+               SET game_id = g.game_id
+              FROM games g
+             WHERE tgs.game_id IS NULL
+               AND tgs.season = g.season
+               AND tgs.week   = g.week
+               AND (tgs.team = g.home_team_abbr OR tgs.team = g.away_team_abbr)
+        """
+        with self.conn.cursor() as cur:
+            cur.execute(sql)
+            updated = cur.rowcount
+        self.conn.commit()
+        return updated
+
+    # ------------------------------------------------------------------
     # Table-specific loaders
     # ------------------------------------------------------------------
 
     def load_teams(self, df: pd.DataFrame) -> int:
         expected = [
-            "team_abbr", "team_name", "team_nick", "team_city",
+            "team_abbr", "franchise_abbr",
+            "team_name", "team_nick", "team_city",
             "team_conference", "team_division",
             "team_color_primary", "team_color_secondary",
             "team_logo_url", "team_wordmark_url",
@@ -247,6 +368,13 @@ class PostgresLoader:
             std = pd.to_numeric(df.get("fantasy_points_standard"), errors="coerce")
             ppr = pd.to_numeric(df.get("fantasy_points_ppr"), errors="coerce")
             df["fantasy_points_half_ppr"] = ((std + ppr) / 2).round(2)
+
+        # Share metrics occasionally contain inf when an upstream team total
+        # is zero (affects ~3 rows in 1999-2001). NUMERIC(5,4) cannot hold
+        # infinity — null them so the row still loads.
+        for col in ("target_share", "air_yards_share", "wopr"):
+            if col in df.columns:
+                df[col] = df[col].replace([np.inf, -np.inf], None)
 
         # Drop ESPN-specific columns not in schema
         drop_cols = [c for c in df.columns if c in (

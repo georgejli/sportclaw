@@ -67,6 +67,10 @@ class QueryResponse(BaseModel):
     # Visualization layer (list of chart descriptors from LLM)
     charts: list[dict] = []
 
+    # Phase 1 rebuild: block-based editorial content model
+    tier: str | None = None  # "lookup" | "analytical" | "editorial"
+    blocks: list[dict] = []
+
     warning: str | None = None
     error: str | None = None
     cached: bool = False
@@ -134,6 +138,8 @@ async def query(req: QueryRequest):
         clarification=result.clarification,
         limitation=result.limitation,
         charts=result.charts,
+        tier=result.tier,
+        blocks=result.blocks,
         warning=result.warning,
         error=result.error,
     )

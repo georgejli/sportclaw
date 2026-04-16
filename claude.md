@@ -25,28 +25,57 @@ A natural language interface over a unified NFL data layer — stats, advanced m
 ## Architecture
 
 Four layers:
-1. **Ingestion** — Two-tier sourcing: nflreadpy for historical (2020-2024), ESPN hidden API for current season (2025+)
+1. **Ingestion** — Pure nflverse (1999–current) via `nflreadpy`. One source, one analytics model (nflfastR), full historical coverage. See "Data Sourcing Strategy" below.
 2. **Storage** — Normalized Postgres schema with self-documenting column names optimized for LLM SQL generation
 3. **Intelligence** — User query (+ lean conversation history) → router decides whether to use extended thinking → Claude generates SQL, a clarification, or a limitation notice → execute → Claude analyzes results, emits chart descriptors, and self-checks the output
 4. **Interface** — Next.js frontend: ChatGPT-style chat interface with analysis, LLM-directed charts (Nivo), data tables, and dedicated states for clarifications, limitations, empty results, and errors
 
 ## Data Sourcing Strategy
 
-### Historical Data (2020-2024): nflverse via nflreadpy
+**As of the 2026 rebuild (branch `rebuild/nflverse-fidelity`):** the database
+is pure nflverse. ESPN has been removed from the live ingestion pipeline. One
+source of truth, one analytics model (nflfastR), full 1999+ coverage for every
+table nflverse supports including play-by-play.
 
-The nflverse open-source community maintains clean, normalized NFL datasets as parquet files on GitHub releases. `nflreadpy` (Python, uses Polars) provides one-liner access to all historical data including EPA, CPOE, advanced PFR metrics, Next Gen Stats, snap counts, etc.
+### All Data: nflverse via nflreadpy (1999+)
 
-**Note:** `nfl_data_py` was archived on Sept 25, 2025. Use `nflreadpy` instead. Install with `pip install nflreadpy`.
+`nflreadpy` (Python, uses Polars) provides one-liner access to every nflverse
+dataset: PBP, player/team stats, snap counts, Next Gen Stats, PFR advanced,
+FTN charting, participation, injuries, rosters, schedules, officials, draft,
+combine, ff_opportunity. Each table is clamped to its earliest supported year
+in `scripts/ingest.py:EARLIEST_YEAR`. Injuries cap at 2024 — the source died
+after the 2024 season and there's no 2025 data.
 
-### Current Season (2025+): ESPN Hidden API
+**Note:** `nfl_data_py` was archived Sept 2025. We use `nflreadpy` instead.
+Install with `pip install nflreadpy`.
 
-nflverse does not have 2025 season data. We use ESPN's undocumented public API (free, no auth) for current season data. It provides game summaries with per-player box scores but does NOT include advanced analytics (EPA, CPOE, pressure rate, etc.). These columns will be NULL for 2025 data.
+### Archived: ESPN Hidden API
 
-See `DATA_SOURCES.md` for the complete ESPN endpoint catalog and column-level coverage details.
+`scripts/sources/_archive/espn_source.py` is parked (not deleted) for a
+planned future feature: realtime in-game PBP from ESPN's `/plays` endpoint
+during live games, swapping to nflverse's canonical processed build the next
+morning. See `scripts/sources/_archive/README.md`. **Do not re-add ESPN to
+the batch ingest path** — it has no EPA/CPOE/snap_counts and is strictly
+worse for analytics than nflverse.
 
 ### Source Adapter Architecture
 
-The ingestion pipeline uses a source adapter pattern (`scripts/sources/`) where each source implements a common interface. Column name mapping happens in `scripts/transformers/column_maps.py`. Cross-source player ID resolution is handled by `scripts/transformers/id_resolver.py`.
+The ingestion pipeline uses a source adapter pattern (`scripts/sources/`).
+Two code paths share the same adapter:
+
+1. **Legacy tables** (teams, players, games, player_game_stats, injuries,
+   snap_counts, advanced_*, nextgen_stats, depth_charts, draft_picks,
+   combine_results) — `NflverseSource.get_*` methods rename columns via
+   `transformers/column_maps.py` to match the hand-designed schema, and
+   `PostgresLoader.load_*` table-specific methods handle FK resolution.
+
+2. **Rebuild-era tables** (plays, rosters, rosters_weekly, officials,
+   ftn_charting, participation, ff_opportunity, team_game_stats,
+   team_season_stats) — schemas use **nflverse-native column names verbatim**.
+   `NflverseSource.get_*` returns raw DataFrames; `PostgresLoader.upsert()`
+   (or `bulk_copy()` for plays) writes them with no renaming. The
+   [nflfastR field dictionary](https://www.nflfastr.com/articles/field_descriptions.html)
+   is the canonical reference for these tables' columns in the LLM prompt.
 
 ## What We've Built
 
@@ -55,12 +84,12 @@ The ingestion pipeline uses a source adapter pattern (`scripts/sources/`) where 
 23 tables across 3 phases, plus helper views, a sync log table, and a query cache table.
 
 **Phase 1 — Core (6 tables):**
-- `teams` — 32 NFL teams with branding info. Source: nflreadpy `load_teams()` / ESPN `/nfl/teams`
-- `players` — One row per player all-time. Bio, draft info, cross-platform IDs (gsis_id, pfr_id, espn_id). Source: nflreadpy `load_players()` / ESPN `/nfl/teams/{id}/roster`
-- `games` — One row per game. Matchup, result, venue, weather, spread/total, referee. Source: nflreadpy `load_schedules()` / ESPN game summaries. Includes `espn_game_id` for API lookups.
-- `player_game_stats` — The workhorse. One row per player per game with atomic counting stats: passing, rushing, receiving, **defense** (tackles/sacks/INTs/PD), **kick/punt returns**, **punting**, kicking, and fantasy. Source: nflreadpy `load_player_stats()` / ESPN box scores. Note: EPA, CPOE, target_share, and other advanced columns are NULL for ESPN-sourced (2025+) data.
-- `standings` — Weekly snapshots of team records with playoff seeding, conference/division/home/road records. Source: computed from games table / ESPN.
-- `team_game_stats` — Per-game team totals (yards, first downs, 3rd down %, penalties, TOP). Two rows per game. Source: ESPN game summaries / aggregated from player stats.
+- `teams` — 36 rows: 32 current franchises plus historical aliases (OAK, STL, LAR, SD) for era-correct joins. Includes a `franchise_abbr` column mapping each era name to its canonical current name (OAK→LV, STL/LAR→LA, SD→LAC). See "Team Abbreviations & Franchise Identity" below.
+- `players` — One row per player all-time. Bio, draft info, cross-platform IDs (gsis_id, pfr_id, espn_id). Source: nflreadpy `load_players()`.
+- `games` — One row per game. Matchup, result, venue, weather, spread/total, referee. Source: nflreadpy `load_schedules()`. Uses era-specific team abbreviations (OAK for pre-2020 Raiders, STL for pre-2016 Rams, etc.).
+- `player_game_stats` — The workhorse. One row per player per game with atomic counting stats: passing, rushing, receiving, **defense** (tackles/sacks/INTs/PD), **kick/punt returns**, **punting**, kicking, and fantasy. Source: nflreadpy `load_player_stats()`. Advanced columns (passing_epa, passing_cpoe, target_share, air_yards_share, wopr, dakota) populated across all seasons via nflfastR models.
+- `standings` — Weekly snapshots of team records with playoff seeding, conference/division/home/road records. **Empty** — no ingestion code yet (schema only).
+- `team_game_stats` — Per-game team totals from `load_team_stats(summary_level="week")`. Populated 1999–2025 with 100% `game_id` coverage via post-upsert backfill against the games table.
 
 **Phase 2 — Context Layer (10 tables):**
 - `injuries` — Weekly injury reports with practice status and game designation
@@ -90,7 +119,7 @@ The ingestion pipeline uses a source adapter pattern (`scripts/sources/`) where 
 
 ### Data Sources Doc (`DATA_SOURCES.md`)
 
-Maps every table to its exact nfl_data_py function call, explains ID mapping strategy, ingestion approach (initial bulk load + weekly incremental upserts), and data volume estimates (~200K total rows across all tables for 5 seasons — Postgres handles trivially).
+Maps every table to its exact nflreadpy `load_*` function, explains cross-source ID handling, ingestion approach (initial bulk load + weekly in-season refresh via `scripts/sync.py`), and data volume notes. May be slightly stale relative to the post-rebuild 1999+ backfill — prefer "Current Data State" below for authoritative row counts.
 
 ## Schema Design Principles
 
@@ -106,7 +135,7 @@ Maps every table to its exact nfl_data_py function call, explains ID mapping str
 - [x] Design Postgres schema
 - [x] Map data sources to tables
 - [x] Set up Postgres (local Docker)
-- [x] Write multi-source ingestion pipeline: nflreadpy (historical) + ESPN API (current season) → Postgres
+- [x] Write ingestion pipeline: nflverse (1999+, full historical via nflreadpy) → Postgres
 - [x] Run initial data load (2020-2025, 6 seasons, ~111K player-game stat rows)
 - [x] Build text-to-SQL pipeline: user query → Claude generates SQL against schema DDL → execute → Claude analyzes results
 - [x] Build FastAPI backend with query endpoint (`POST /api/query`)
@@ -115,7 +144,7 @@ Maps every table to its exact nfl_data_py function call, explains ID mapping str
 - [ ] Write README as product brief
 
 ### Phase 2 — "Context Layer" (Weeks 3-4)
-- [x] Ingest Phase 2 tables (injuries, advanced stats, snap counts, NGS, depth charts) — done for 2020-2024 via nflverse
+- [x] Ingest Phase 2 tables (injuries, advanced stats, snap counts, NGS, depth charts) — now covered by Phase 2C's full 1999+ backfill
 - [ ] Build news ingestion (ESPN RSS, beat reporter feeds)
 - [ ] "How did X play after injury Y" queries work end-to-end
 
@@ -143,11 +172,27 @@ Maps every table to its exact nfl_data_py function call, explains ID mapping str
 
 **stacked_bar gotcha.** Two earlier bugs stacked on each other and made `stacked_bar` unreachable: (1) `buildChartFromDescriptor` collapsed `stacked_bar` → `bar` before the renderer saw it, and (2) the bar renderer picked `groupMode` based on `valueColumns.length` rather than intent (`length > 1` → `grouped`, otherwise `stacked`). Fix: preserve the descriptor type in [chart-heuristics.ts](frontend/src/lib/chart-heuristics.ts), then branch on `config.type === "stacked_bar"` in [data-chart.tsx](frontend/src/components/data/data-chart.tsx) to force `groupMode="stacked"`. Plain `bar` with multiple value columns still renders grouped.
 
+### Phase 2C — "nflverse Fidelity Rebuild" (shipped)
+- [x] **Pure-nflverse ingestion pipeline** — ESPN removed from the live path; archived under `scripts/sources/_archive/` for a planned live-PBP feature. All 22 ingested tables source from nflreadpy.
+- [x] **Full 1999–2025 backfill** on the rebuild worktree (branch `rebuild/nflverse-fidelity`, Postgres port 5433). See "Current Data State" below for final row counts; plays alone is 1,279,628 rows.
+- [x] **Team relocation historicalize** — new `_historicalize()` helper in [nflverse_source.py](scripts/sources/nflverse_source.py) rewrites modern abbrs (LV/LA/LAC/JAC) back to era-correct names (OAK/STL/SD/JAX) on `player_game_stats`, `team_game_stats`, `team_season_stats`. **Recovered 24,067 previously-dropped player-game rows** (Raiders/Rams/Chargers pre-relocation years). Without this, the `(season, week, team_abbr)` game-lookup missed every row for those franchises in their old cities.
+- [x] **`franchise_abbr` column on `teams`** — populated via `_FRANCHISE_MAP` at ingest time so SQL can join historical + current names (OAK + LV, STL + LA + LAR, SD + LAC) through a single canonical key. See "Team Abbreviations & Franchise Identity" below.
+- [x] **`team_game_stats.game_id` backfill** — nflverse ships this column inconsistently (2022, 2023, 2025 only). `backfill_team_game_stats_game_id()` in [postgres_loader.py](scripts/loaders/postgres_loader.py) runs a post-upsert UPDATE that brings coverage to 100%.
+- [x] **Universal column quoting in `upsert()`** — fixes the Stage 5 `desc` (PG reserved word) failure on the `plays` table. Any future nflverse column that collides with SQL keywords (`end`, `order`, `user`, etc.) now works automatically.
+- [x] **`target_share` / `air_yards_share` / `wopr` inf → NULL** — handles 3 zero-denominator rows from 1999/2001 that Postgres rejected on `NUMERIC(5,4)`.
+- [x] **`rosters_weekly` jersey suffix fix** — strips letter disambiguators like `69B` → `69` (10 rows across 2002–2025). Drew Caylor's 2004 NYJ jersey 69 is now preserved alongside Jason Fabini's 69.
+- [x] **NULL-team guard** on `team_game_stats` / `team_season_stats` — drops nflverse's synthetic league-total rows that ship with `team=NaN`.
+
 ### Phase 3 — "The Dashboard" (Weeks 5-8)
 - [ ] Player profile pages with auto-generated scouting reports
 - [ ] Side-by-side player comparison mode
 - [ ] Fantasy schedule analysis ("easiest remaining schedule by opposing pass defense EPA")
 - [ ] Anomaly detection alerts ("Mahomes EPA dropped 30% over 3 weeks")
+- [ ] **Ingest the 4 remaining nflverse loaders** — after the rebuild merges, close the last ingestion gaps so 23/23 nflreadpy `load_*` functions feed our DB:
+  - **`contracts`** (~50,845 rows, OverTheCap salary: player, position, team, year_signed, years, value, apy, guaranteed, apy_cap_pct). Schema exists, source method exists, ingest branch exists in `ingest.py`. Blockers: not in `DEFAULT_ORDER`, and `load_contracts()` ships list-typed columns (multi-year breakdowns) that need flattening or `JSONB` handling in the loader.
+  - **`trades`** (~4,847 rows, historical trade records: trade_id, season, trade_date, gave, received, pick_season, pick_round, pick_number, conditional, pfr_id). Same situation as contracts — plumbed but not in default order.
+  - **`ff_playerids`** (~12,187 rows, cross-platform player ID crosswalk: mfl_id, sportradar_id, fantasypros_id, gsis_id, pff_id, sleeper_id, nfl_id, espn_id, yahoo_id, fleaflicker_id, cbs_id, pfr_id). **No schema yet, no source method yet.** Lightweight reference table; enables joining external fantasy-site data to our `players`.
+  - **`ff_rankings`** (~4,568 rows, FantasyPros ECR weekly rankings: fp_page, page_type, ecr_type, player, pos, team, ecr, sd, best, worst). **No schema yet, no source method yet.** Lower priority — only useful if we ship fantasy-season advice queries; no historical depth.
 - [ ] **Chart descriptions (fourth output layer).** Today the response has `thinking / analysis / charts`. Each chart descriptor has an optional `title?` but nothing more. Add a `description?: string` field to `ChartDescriptor` so Claude emits a 1-sentence caption per chart ("Stacked weekly injury counts for the 2024 Bills offense, grouped by body part"). Render the description as a muted subtitle under the title in [data-chart.tsx](frontend/src/components/data/data-chart.tsx). Update the analysis prompt's `[CHARTS]` schema to include `description` in the example JSON. Keep both fields optional so existing cached responses don't break. Rationale: title alone tells the reader *what* the chart is; description tells them *why it matters* and what to look at first. This is distinct from the body `analysis` prose — the description is chart-scoped and rendered inline with the chart, not above it.
 
 ### Phase 4 — "Multi-sport + Community + Advanced 2025 Data" (Months 2-3)
@@ -167,7 +212,7 @@ The system prompt ([`backend/prompts/sql_system.txt`](backend/prompts/sql_system
 1. **Layer 1 — Output Rules.** PostgreSQL dialect, SELECT/WITH only, default `season_type = 'REG'`, and the CLARIFICATION / LIMITATION sentinel protocol (see "Response Types" below).
 2. **Layer 2 — Schema Reference.** Trimmed DDL for the primary `player_game_stats_full` view plus teams, players, games, snap_counts, injuries, and the `team_season_defense` view. Each table has a `-- DATA AVAILABILITY:` annotation flagging 2020-2024-only tables and the NULL columns for 2025.
 3. **Layer 3 — Query Principles.** Nine general rules: CTE pattern, ILIKE name matching, NULL / COALESCE handling, position-relative benchmarks, season awareness, games-counting formula, fantasy-points fallback for 2025, REG-season default, HAVING for minimum sample sizes.
-4. **Layer 4 — Data Limitations.** Explicit empty-table list (`standings`, `team_game_stats`, `team_season_stats`, `espn_qbr`, `news_items`, `contracts`, `trades`) and the injury approximation map (ACL → Knee, labrum → Shoulder, etc.).
+4. **Layer 4 — Data Limitations.** Explicit empty-table list (`standings`, `espn_qbr`, `news_items`, `contracts`, `trades`) and the injury approximation map (ACL → Knee, labrum → Shoulder, etc.). **Note:** the SQL prompt's Layer 4 currently still lists `team_game_stats` / `team_season_stats` as empty — those tables are now fully populated but the prompt edit hasn't landed yet. See "SQL Prompt Follow-ups Required Before Merge" near the end of this file.
 5. **Layer 5 — Few-Shot Examples.** Reduced to ~9 patterns that can't be taught via principles alone: basic season stats, game splits, divisional rivals, defense rankings, without-teammate, without-WR1, two-tier injury-prone, games missed computation.
 
 **Why 5 layers beats "lots of examples":** Claude can handle novel queries by applying principles rather than pattern-matching. The trade-off is that some specific patterns (STDDEV consistency, `ILIKE ANY`, pre/post CTE) were deleted — these are regression-tested in `tests/test_harness.py`'s `known-answer` suite. Any test failure triggers a restore of that specific few-shot. See the comment at the top of Layer 5 in `sql_system.txt` for which examples are load-bearing and should not be deleted.
@@ -275,7 +320,7 @@ Anthropic's extended thinking API accepts `thinking={"type": "enabled", "budget_
 
 Transparent limitation over silent NULL is a core principle. Two mechanisms:
 
-**Empty-table guardrails.** Layer 4 of the SQL system prompt lists tables that have schema but no data: `standings`, `team_game_stats`, `team_season_stats`, `espn_qbr`, `news_items`, `news_entity_tags`, `contracts`, `trades`. When the user's question requires any of these, Claude emits `LIMITATION: …` instead of SQL, explaining what's unavailable and what can be offered instead (e.g., "We don't have current standings — I can show you team win/loss records computed from games table if that helps").
+**Empty-table guardrails.** Layer 4 of the SQL system prompt lists tables that have schema but no data: `standings`, `espn_qbr`, `news_items`, `news_entity_tags`, `contracts`, `trades`. When the user's question requires any of these, Claude emits `LIMITATION: …` instead of SQL, explaining what's unavailable and what can be offered instead (e.g., "We don't have current standings — I can show you team win/loss records computed from games table if that helps"). **Prompt-sync note:** `team_game_stats` and `team_season_stats` were empty at one point and are still listed in the SQL prompt; they're fully populated now (see Phase 2C). The prompt edit to remove them is tracked in "SQL Prompt Follow-ups Required Before Merge."
 
 **Injury approximation map.** The `injuries.injury_type` column stores body-part labels (`Ankle`, `Knee`, `Concussion`, `Shoulder`, `Hamstring`, `Foot`, etc.), not specific diagnoses (`ACL`, `MCL`, `labrum`, `Lisfranc`). Layer 4 of the SQL prompt provides a mapping:
 
@@ -366,17 +411,67 @@ Ground-truth data for known-answer tests lives in [`tests/fixtures/expected_answ
 
 ### Data Availability Gaps
 
-- **2025 advanced stats are NULL:** `passing_epa`, `rushing_epa`, `receiving_epa`, `dakota`, `target_share`, `air_yards_share`, `wopr` — ESPN doesn't provide these.
-- **snap_counts:** 2020-2024 only (nflverse). Not available for 2025.
-- **injuries:** 2020-2024 only (nflverse). Not available for 2025.
-- **team_season_stats / team_game_stats / standings:** Schema exists but tables are empty — no ingestion code. We work around `team_season_stats` with the `team_season_defense` computed view.
+- **All 22 ingested tables now cover their full nflverse-supported range.** Advanced stats (`passing_epa`, `rushing_epa`, `receiving_epa`, `dakota`, `target_share`, `air_yards_share`, `wopr`) are populated across every season via nflfastR models — there is no 2025 advanced-stats gap anymore, the ESPN fallback is gone.
+- **Upstream-capped tables (not our bug):**
+    - **snap_counts:** 2012–2024. nflverse's earliest snap-count release is 2012; there is no 2025 file yet.
+    - **injuries:** 2009–2024. Upstream source died after the 2024 season — no 2025 data available anywhere.
+    - **depth_charts:** 2001–2024 (upstream gap for 2025).
+    - **nextgen_stats:** 2016–2024 (Next Gen Stats didn't exist before 2016).
+    - **advanced_passing/rushing/receiving_stats:** 2018–2024 (PFR began publishing advanced gamelogs in 2018).
+    - **ftn_charting:** 2022–2024 (FTN began charting in 2022).
+    - **participation / ff_opportunity:** see "Current Data State" table for exact ranges.
+- **Still-empty tables:** `standings`, `espn_qbr`, `news_items`, `news_entity_tags`, `contracts`, `trades`. Schema exists, no ingestion code. Phase 3 will close `contracts` and `trades` using nflverse loaders that are already plumbed; the rest require other data sources.
+- **`team_game_stats` and `team_season_stats` are now fully populated** 1999–2025. Use them directly for team-level splits. The `team_season_defense` view remains as a convenience for points-allowed-only queries but is no longer load-bearing.
 - **Games missed proxy:** `player_game_stats` has a row whenever a player records any stat. For skill positions (QB/RB/WR/TE), this reliably tracks games played. `17 - COUNT(games)` = games missed. Count every season a player appeared in (even 1-2 games — a player hurt in week 2 still missed 15 games). Group by `player_id + season` (no team filter) so traded players' games across both teams combine into one season total.
+- **`plays` table has blank-name synthetic rows.** nflverse emits rows on the `plays` table with `passer_player_name = ''` (and matching NULL `passer_player_id`) for designed runs, trick plays, QB-scramble passes, and broken plays where no single QB is tagged. Same for `rusher_player_name` and `receiver_player_name`. These rows carry real EPA — a 2023 leaderboard query without the filter surfaces a synthetic "" row at 0.447 EPA over 1,096 dropbacks, topping Purdy. **Always filter `passer_player_id IS NOT NULL` (or the equivalent `<> ''` on the name) when grouping the plays table by player.** The SQL system prompt enforces this as Layer 3 Principle #10 and the plays schema comment flags it inline.
+- **`target_share` / `air_yards_share` / `wopr` can be NULL** on a small number of pre-2002 rows. Upstream nflverse produces `inf` when a team records zero targets / zero air yards in a week, which `NUMERIC(5,4)` can't hold, so the loader replaces inf with NULL. Affects ~3 rows total (1999 Bobby Engram, 1999 Curtis Enis, 2001 Tony Martin). SQL queries that filter on these columns should expect NULL occasionally even when other player stats are present.
+- **`team_game_stats.game_id` is 100% populated** via post-upsert backfill — nflverse only ships the column for 2022/2023/2025, the rest is filled in by joining to `games` on `(season, week, team)`. SQL can join `team_game_stats` → `games` on `game_id` without NULL checks.
+
+### Team Abbreviations & Franchise Identity
+
+nflverse is **internally inconsistent** about team abbreviations across its loaders. Confirmed by sampling all 2015 loaders:
+
+| Convention | nflverse loaders | Example (2015 Raiders) |
+|---|---|---|
+| **Historical** (OAK / STL / SD / JAX) | `load_schedules`, `load_rosters`, `load_rosters_weekly`, `load_snap_counts`, `load_injuries`, `load_depth_charts` (**6 loaders**) | `OAK` |
+| **Modern** (LV / LA / LAC / JAC) | `load_player_stats`, `load_team_stats` (**2 loaders**) | `LV` |
+
+We picked **historical as canonical** (fewer translations — 2 loaders to rewrite vs 6), and the `_historicalize()` helper in [scripts/sources/nflverse_source.py](scripts/sources/nflverse_source.py) rewrites incoming stats DataFrames back to era-correct names. The `_RELOCATIONS` constant drives the translation:
+
+```python
+_RELOCATIONS = [
+    ("LV",  2020, "OAK"),  # Raiders: Oakland → Las Vegas in 2020
+    ("LA",  2016, "STL"),  # Rams: St. Louis → Los Angeles in 2016
+    ("LAC", 2017, "SD"),   # Chargers: San Diego → Los Angeles in 2017
+]
+# Plus unconditional JAC → JAX (nflverse internal inconsistency, not a relocation)
+```
+
+**Impact if ignored:** 24,067 player-game-stats rows were being silently dropped before the fix — every Raiders/Rams/Chargers row in their pre-relocation era failed the `(season, week, team_abbr)` lookup into the `games` table (which uses historical names). After the fix, only ~592 rows are legitimately skipped (nflverse-side NULL player_ids + a handful of historical `gsis_id` gaps).
+
+**The `franchise_abbr` column** on `teams` is the query-layer solution. Populated at ingest time via `_FRANCHISE_MAP`, it maps every era name to its canonical current name:
+
+| Historical `team_abbr` | Canonical `franchise_abbr` |
+|---|---|
+| OAK, LV | LV |
+| STL, LAR, LA | LA |
+| SD, LAC | LAC |
+| JAX | JAX |
+| (all other 28 teams) | same as team_abbr |
+
+This gives SQL two clean query paths:
+
+- **Era-specific question** ("2010 Oakland Raiders," "the 2015 St. Louis Rams") → filter on `team_abbr`. The row data already reflects era-correct identity.
+- **Franchise-generic question** ("Raiders all-time sack leaders," "Rams franchise passing yards") → join player/game rows to `teams` and filter on `franchise_abbr`, which groups OAK + LV, STL + LA + LAR, SD + LAC into a single franchise.
+- **When in doubt, prefer `franchise_abbr`.** Era-specific questions are the minority; most fans asking about "the Raiders" mean the franchise, not the Oakland era specifically.
+
+**SQL prompt status:** This distinction is **not yet taught** in `backend/prompts/sql_system.txt`. Adding a Layer 3 principle + a few-shot example for franchise-generic queries is tracked under "SQL Prompt Follow-ups Required Before Merge" near the end of this file. Until that lands, the LLM will default to `team_abbr` and may miss cross-era rows for franchise-generic questions.
 
 ### Injury-Prone Query Design — Trials & Learnings
 
 We iterated through several approaches building the two-tier "most injury prone players" query. Key learnings:
 
-1. **COALESCE each stat individually in the fantasy points fallback.** `COALESCE(fantasy_points_ppr, passing_yards * 0.04 + ...)` returns NULL for non-QBs because `passing_yards` is NULL for TEs/RBs/WRs in 2025 ESPN data. Fix: `COALESCE(passing_yards, 0) * 0.04 + COALESCE(rushing_yards, 0) * 0.1 + ...` — wrap each stat, not just the outer expression.
+1. **COALESCE each stat individually in the fantasy points fallback.** `COALESCE(fantasy_points_ppr, passing_yards * 0.04 + ...)` returns NULL for non-QBs because the referenced stat columns can be NULL for non-matching positions (e.g., `passing_yards` is NULL for TEs/RBs/WRs). Fix: `COALESCE(passing_yards, 0) * 0.04 + COALESCE(rushing_yards, 0) * 0.1 + ...` — wrap each stat, not just the outer expression. (Historical note: this was first hit when the 2025 season used ESPN as its source and shipped NULL-heavy rows; still valid defensive pattern under pure-nflverse ingestion because nflverse also NULLs stats that don't apply to a player's position.)
 
 2. **Mean position average is too low for "high-performing" filter.** The mean includes all rostered players (133 RBs, 200 WRs per season), so even mediocre backups clear "above average." We tested mean → median → p75. The **75th percentile** correctly captures starter-level output: ~16 PPG for QBs, ~11 for RBs, ~10 for WRs, ~7 for TEs.
 
@@ -428,33 +523,44 @@ The query cache stores full API responses in Postgres (`query_cache` table) so t
 ### What We Still Don't Know
 
 - **News ingestion specifics:** Which RSS feeds, how to entity-tag headlines (NER or keyword matching?), how frequently to poll.
-- **Frontend charting decisions:** Initial heuristic-based auto-detection lives in `chart-heuristics.ts` (temporal → line, categorical → bar, always show table). Works for clear cases but needs refinement — may want Claude to suggest chart type for ambiguous queries, or let users toggle chart type.
-- **Cost management:** Two Sonnet calls per query ≈ $0.01-0.02. The query cache mitigates this for repeated questions — cache hits skip Claude entirely.
-- **Play-by-play:** Currently excluded (50K rows × 372 columns per season). Ball Don't Lie API has play-by-play with win probability — planned for Phase 4.
-- **Ball Don't Lie API integration:** $39.99/mo GOAT tier fills the 2025+ advanced stats gap (CPOE, RYOE, separation, time to throw, play-by-play). Deferred to Phase 4. See DATA_SOURCES.md for full endpoint catalog.
+- **Frontend charting decisions:** Initial heuristic-based auto-detection lives in `chart-heuristics.ts`. Works for clear cases but PBP queries (many columns, grouped by season) may need a new chart-type heuristic.
+- **Cost management:** Two Sonnet calls per query ≈ $0.01-0.02. The query cache mitigates this for repeated questions.
+- **Ball Don't Lie API integration:** originally planned to fill a 2025 advanced-stats gap that turned out not to exist (nflverse has 2025). Now only relevant if we ship live betting odds / player props features — deferred indefinitely.
 
-## Current Data State
+## Current Data State (post-rebuild, full 1999–2025 backfill)
 
-As of initial load (2020-2025):
-| Table | Rows |
-|---|---|
-| teams | 36 |
-| players | 24,378 |
-| games | 1,693 (~285/season) |
-| player_game_stats | 111,303 (~18.5K/season) |
-| injuries | 28,741 (2020-2024) |
-| snap_counts | 130,883 (2020-2024) |
-| advanced_passing_stats | 3,454 (2020-2024) |
-| advanced_rushing_stats | 11,768 (2020-2024) |
-| advanced_receiving_stats | 22,623 (2020-2024) |
-| nextgen_stats | 13,550 (2020-2024) |
-| depth_charts | 180,478 (2020-2024) |
-| draft_picks | 1,292 |
-| combine_results | 1,764 |
+After the full historical backfill on the rebuild worktree (branch `rebuild/nflverse-fidelity`,
+Postgres on port 5433, `DATABASE_URL=postgresql://sportclaw:sportclaw@localhost:5433/sportclaw`):
 
-- **2020-2024:** Full nflverse data including EPA, CPOE, dakota, target_share, air_yards_share, wopr, fantasy points, plus Phase 2 context tables (injuries, snap counts, advanced stats, NGS, depth charts)
-- **2025:** ESPN box score data only. EPA, CPOE, dakota, target_share, air_yards_share, wopr are all NULL. No injuries, snap counts, or advanced stats for 2025. Includes full regular season (18 weeks) + postseason through Super Bowl.
-- **Empty tables:** `standings`, `team_game_stats`, `team_season_stats`, `espn_qbr`, `news_items`, `news_entity_tags`, `contracts`, `trades` — schema exists, no ingestion code yet.
+| Table | Rows | Coverage |
+|---|---|---|
+| teams | 36 | 32 current franchises + historical aliases (OAK, STL, LAR, SD). Includes `franchise_abbr` canonical column. |
+| players | 24,375 | all-time |
+| games | 7,276 | 1999–2025 |
+| rosters | 67,646 | 1999–2025 |
+| rosters_weekly | 888,786 | 2002–2025 (upstream starts 2002) |
+| officials | 21,900 | 2015–2025 (upstream starts 2015) |
+| player_game_stats | 475,564 | 1999–2025 (**24,067 rows recovered** via historicalize — see Team Abbreviations section) |
+| team_game_stats | 14,530 | 1999–2025, **100% `game_id` coverage** via post-load backfill |
+| team_season_stats | 861 | 1999–2025 |
+| snap_counts | 324,383 | 2012–2024 (upstream stops at 2024) |
+| depth_charts | 848,930 | 2001–2024 (upstream stops at 2024) |
+| injuries | 84,680 | 2009–2024 (upstream source died after 2024) |
+| nextgen_stats | 26,723 | 2016–2024 |
+| advanced_passing_stats | 5,424 | 2018–2024 |
+| advanced_rushing_stats | 18,457 | 2018–2024 |
+| advanced_receiving_stats | 35,711 | 2018–2024 |
+| ftn_charting | 185,215 | 2022–2024 |
+| participation | 478,989 | 2016–2024 |
+| ff_opportunity | 105,903 | 2006–2024 |
+| draft_picks | 6,897 | all-time |
+| combine_results | 8,958 | 2000–2025 |
+| **plays** | **1,279,628** | **1999–2025** (~45–50K plays/season, full nflfastR modeled columns) |
+
+- **All seasons 1999–current** have full nflfastR-modeled columns (EPA / WPA / CPOE / xYAC). No 2025 gap.
+- **Still-empty tables:** `standings`, `espn_qbr`, `news_items`, `news_entity_tags`, `contracts`, `trades` — schema exists, no ingestion code yet. Phase 3 will close `contracts` and `trades` via their already-plumbed nflverse loaders (see Build Phases).
+- **Verification spot-check:** 2023 QB EPA leaderboard (min 300 dropbacks, `passer_player_id IS NOT NULL`): Purdy 0.274, Love 0.160, Prescott 0.155, Tagovailoa 0.151 — matches reality.
+- **Raiders / Rams / Chargers pre-relocation continuity confirmed** — all three franchises show ~520 player-games per season for 2010–2015 under their historical abbrs (OAK / STL / SD).
 
 **Helper views:**
 - `player_game_stats_full` — Denormalized join (the LLM queries this 90% of the time)
@@ -464,21 +570,43 @@ As of initial load (2020-2025):
 ## Running the Ingestion Pipeline
 
 ```bash
-# From project root (sys.path is set automatically):
-python scripts/ingest.py                          # all seasons 2020-2025 (skips already-ingested)
-python scripts/ingest.py --seasons 2024 2025      # specific seasons
-python scripts/ingest.py --source espn             # force ESPN for all
-python scripts/ingest.py --force                   # re-ingest even if already synced
-python scripts/ingest.py --seasons 2024 --force    # re-ingest just one season
-python scripts/sync.py                             # weekly ESPN update for current season
+# From project root (sys.path is set automatically).
+# Default range is 1999..=current year; each table clamps to its own
+# earliest-supported year internally.
+python scripts/ingest.py                                # all seasons, all tables
+python scripts/ingest.py --seasons 2024                 # single season, all tables
+python scripts/ingest.py --seasons 2020 2021 2022       # specific seasons
+python scripts/ingest.py --tables plays                 # one table, all seasons
+python scripts/ingest.py --tables teams players games   # subset of tables
+python scripts/ingest.py --force                        # ignore data_sync_log
+python scripts/sync.py                                  # re-pull current season (nflverse nightly)
 ```
 
-**Local Postgres:** `docker compose up -d` starts Postgres 16 on `localhost:5432` (user/pass/db all `sportclaw`). Schema auto-loads from `schema.sql` on first run via Docker init scripts. If schema.sql changes, you must `docker compose down -v && docker compose up -d` to recreate from scratch.
+**Tables, in ingest order:** teams, players, draft_picks, combine_results,
+games, rosters, rosters_weekly, officials, player_game_stats, team_game_stats,
+team_season_stats, snap_counts, depth_charts, injuries, nextgen_stats,
+advanced_passing_stats, advanced_rushing_stats, advanced_receiving_stats,
+ftn_charting, participation, ff_opportunity, **plays** (last — largest).
+contracts and trades are currently skipped; see "What We Still Don't Know".
 
-**Caching:** Two layers prevent redundant work on re-runs:
-- **nflreadpy filesystem cache:** Historical data downloaded from nflverse is cached as parquet files in `~/Library/Caches/nflreadpy/` with a 1-year TTL. If data looks wrong or you need a fresh pull, delete this directory and run with `--force`: `rm -rf ~/Library/Caches/nflreadpy/ && python scripts/ingest.py --force`.
-- **ESPN cache:** ESPN API responses are cached in `.espn_cache/`. Delete this directory to force re-fetching (e.g., after fixing parsing bugs or to get updated scores).
-- **Sync log skip:** `ingest.py` checks the `data_sync_log` table and skips tables/seasons already successfully ingested. Use `--force` to bypass this check.
+**Local Postgres (rebuild worktree):** uses port **5433** and container name
+`sportclaw-rebuild-db` so it coexists with the main branch's port-5432 DB. Boot:
+
+```bash
+cd ../sportclaw-rebuild   # the worktree
+COMPOSE_PROJECT_NAME=sportclaw_rebuild docker compose up -d
+export DATABASE_URL="postgresql://sportclaw:sportclaw@localhost:5433/sportclaw"
+python scripts/ingest.py
+```
+
+Schema auto-loads from `schema.sql` on first run. If `schema.sql` changes:
+`COMPOSE_PROJECT_NAME=sportclaw_rebuild docker compose down -v && COMPOSE_PROJECT_NAME=sportclaw_rebuild docker compose up -d`.
+
+**Caching:**
+- **nflreadpy filesystem cache:** `~/Library/Caches/nflreadpy/` (1-year TTL).
+  Delete + `--force` to pull fresh: `rm -rf ~/Library/Caches/nflreadpy/ && python scripts/ingest.py --force`.
+- **Sync log skip:** `ingest.py` consults `data_sync_log` and skips already-synced
+  (table, season) tuples. `--force` bypasses.
 
 ## Ingestion Pipeline Gotchas
 
@@ -486,15 +614,25 @@ Things we learned the hard way — keep these in mind when modifying the pipelin
 
 1. **nflreadpy vs nfl_data_py column names:** nflreadpy uses different column names than the old nfl_data_py. Key differences: `team` (not `recent_team`), `passing_interceptions` (not `interceptions`), `sacks_suffered` (not `sacks`), `sack_yards_lost` (not `sack_yards`), `passing_cpoe` (not `dakota`). The column maps in `column_maps.py` accept both variants.
 
-2. **ESPN API `$ref` URLs include query params:** Event listing responses return `$ref` URLs like `.../events/401772510?lang=en&region=us`. Must strip query params before extracting the event ID, or `.isdigit()` fails silently and returns 0 games.
+2. **[ARCHIVE — ESPN pipeline] `$ref` URLs include query params.** Event listing responses return `$ref` URLs like `.../events/401772510?lang=en&region=us`. Must strip query params before extracting the event ID, or `.isdigit()` fails silently and returns 0 games. Only relevant if the archived ESPN source is revived for the planned live-PBP feature.
 
-3. **ESPN box score stat keys are camelCase:** The ESPN API uses keys like `completions/passingAttempts`, `passingYards`, `rushingAttempts`, `receivingTargets`, `sacks-sackYardsLost`, `fieldGoalsMade/fieldGoalAttempts` — NOT short abbreviations like `C/ATT`, `YDS`, `CAR`. The parser in `_merge_category_stats` accepts both formats for resilience.
+3. **[ARCHIVE — ESPN pipeline] Box score stat keys are camelCase.** The ESPN API uses keys like `completions/passingAttempts`, `passingYards`, `rushingAttempts`, `receivingTargets`, `sacks-sackYardsLost`, `fieldGoalsMade/fieldGoalAttempts` — NOT short abbreviations like `C/ATT`, `YDS`, `CAR`. The parser in `_merge_category_stats` accepts both formats for resilience. Only relevant if the archived ESPN source is revived.
 
 4. **nflverse `overtime` is int, Postgres expects bool:** The loader casts 0/1 → True/False in `load_games()`.
 
 5. **Import structure:** Scripts use absolute imports with `sys.path.insert(0, scripts_dir)` in entry points (`ingest.py`, `sync.py`). Sub-packages use relative imports for intra-package refs (`.base`) but absolute imports for cross-package refs (`from transformers.column_maps import ...`).
 
-6. **~109 unresolved rows is normal:** A small number of nflverse player-game stat rows (~0.1%) can't resolve player/game IDs — typically fringe players or games with data quirks. These are silently skipped.
+6. **~592 unresolved rows on `player_game_stats` is normal** (down from 24,637 pre-historicalize). The bulk were Raiders/Rams/Chargers pre-relocation rows failing the `(season, week, team_abbr)` game lookup; the `_historicalize()` fix recovered 24,067 of them. The remaining ~592 are genuine nflverse-side gaps: NULL `player_id` rows plus a handful of historical `gsis_id` values missing from `load_players()`. These are silently skipped. See "Team Abbreviations & Franchise Identity" for the full story.
+
+7. **Reserved words in nflverse column names are safe.** The plays table has a `desc` column (PG reserved word) and other nflverse tables likely contain `end`, `order`, `user`, etc. The `upsert()` method in `postgres_loader.py` double-quotes every column name in the generated SQL, so reserved words just work. The bug that prompted this: Stage 5 (plays) failed on `desc` for 2000+ even though 1999 went through `bulk_copy` (which already quoted). Rule of thumb for future loaders: add the source method, add the ingest branch, run it — the loader will handle any column name nflverse ships.
+
+8. **`rosters_weekly.jersey_number` can carry letter suffixes.** 10 rows across 2002–2025 have values like `69B`, `71A`, `67O`, `65D`. These are upstream nflverse roster-move disambiguators (when a player is being CUT/TRD/ACT and another player on the team already wears the base number). The numeric prefix is the real jersey worn on the field. Drew Caylor's `69B` (2004 NYJ wk3 CUT) is the same number as Jason Fabini's `69` that week — both Jets roster entries, not a jersey conflict. `get_rosters_weekly` strips the suffix via `pd.to_numeric(jersey_number, errors="coerce").astype("Int64")` before upsert.
+
+9. **`target_share` / `air_yards_share` / `wopr` can be `inf` upstream.** When a team records zero targets / zero air yards in a week, nflverse's share-ratio division-by-zero produces infinity. Schema is `NUMERIC(5,4)` (max 9.9999) so Postgres rejects infinity. `load_player_game_stats` replaces `np.inf` / `-np.inf` with `None` on these three columns. Affects ~3 rows in 1999/2001 (Bobby Engram, Curtis Enis, Tony Martin). SQL queries that filter on these columns should expect NULL even when other player stats are present for that row.
+
+10. **`team_game_stats.game_id` is post-load-backfilled, not from nflverse.** nflverse only ships `game_id` in `load_team_stats(summary_level="week")` for 2022, 2023, 2025 — 1999–2021 and 2024 are missing it. `backfill_team_game_stats_game_id()` in `postgres_loader.py` runs a single UPDATE after the upsert that joins `team_game_stats → games` on `(season, week, team_abbr)` to populate the column for the missing seasons. Coverage is now 100%, so SQL can join `team_game_stats` → `games` on `game_id` without NULL checks.
+
+11. **nflverse ships league-total rows with `team=NaN`.** Both `load_team_stats(summary_level="week")` and `summary_level="reg"` emit one synthetic "league totals" row per season (or per week) with `team=NaN`. These violate our NOT NULL constraint on `team_game_stats.team` / `team_season_stats.team`. `get_team_game_stats` and `get_team_season_stats` both call `df.dropna(subset=["team"])` before upsert. Any future team-level loader needs the same guard.
 
 ## Running the Query Engine
 
@@ -576,7 +714,7 @@ The `QueryLogger` is wired into both the FastAPI server and the REPL. Console lo
 
 - **Database:** Postgres 16 (Docker for local dev, Supabase or Neon for hosted)
 - **Backend:** Python, FastAPI, psycopg2
-- **Ingestion:** nflreadpy (historical), ESPN hidden API (current season), pandas
+- **Ingestion:** nflreadpy (pure nflverse, full 1999+ via parquet releases), pandas
 - **LLM:** Claude API (Sonnet 4.6 `claude-sonnet-4-6` for SQL generation + analysis, 2 calls per query)
 - **Frontend:** Next.js (App Router), shadcn/ui + Tailwind CSS, Nivo (`@nivo/bar`, `@nivo/line`, `@nivo/pie`, `@nivo/scatterplot`) for charts
 - **Deployment:** Vercel (frontend), Railway or Fly.io (backend)
@@ -591,17 +729,19 @@ sportclaw/
 ├── requirements.txt           # Python dependencies
 ├── docker-compose.yml         # Local Postgres 16
 ├── scripts/
-│   ├── ingest.py              # Multi-source orchestrator (routes seasons to correct source)
-│   ├── sync.py                # Weekly in-season ESPN updater
+│   ├── ingest.py              # nflverse orchestrator (stages DEFAULT_ORDER of 22 tables)
+│   ├── sync.py                # Weekly in-season nflverse refresh
 │   ├── sources/
 │   │   ├── base.py            # Abstract base class for source adapters
-│   │   ├── nflverse_source.py # nflreadpy adapter (2020-2024)
-│   │   └── espn_source.py     # ESPN hidden API adapter (2025+)
+│   │   ├── nflverse_source.py # nflreadpy adapter — _historicalize, _FRANCHISE_MAP, all 19 load_* wrappers
+│   │   └── _archive/          # ESPN hidden-API adapter parked here (planned live-PBP feature)
+│   │       ├── README.md
+│   │       └── espn_source.py # Not in the live ingestion path
 │   ├── transformers/
-│   │   ├── column_maps.py     # Source column names → schema column names
-│   │   └── id_resolver.py     # Cross-source ID resolution (ESPN↔gsis↔PFR)
+│   │   ├── column_maps.py     # nflverse → schema column renames (legacy-table path only)
+│   │   └── _archive/          # id_resolver.py parked here (was cross-source ESPN↔gsis)
 │   └── loaders/
-│       └── postgres_loader.py # Generic upsert logic for all tables
+│       └── postgres_loader.py # Generic upsert (universal column quoting) + table-specific loaders + game_id backfill
 ├── backend/
 │   ├── main.py                # FastAPI app (POST /api/query, GET /health, GET /api/debug/*, GET /api/cache/*)
 │   ├── query_engine.py        # Two-call pipeline: SQL generation → execution → analysis
@@ -657,6 +797,16 @@ sportclaw/
 │   └── package.json
 └── README.md                  # Product brief for portfolio
 ```
+
+## SQL Prompt Follow-ups Required Before Merge
+
+Three `backend/prompts/sql_system.txt` edits need to land before the `rebuild/nflverse-fidelity` branch merges into main. None of them are blocking for the doc pass but all of them matter for production SQL correctness:
+
+1. **Drop `team_game_stats` and `team_season_stats` from Layer 4's empty-table list.** Both tables are now fully populated (see "Current Data State"). Until this edit lands, the LLM will refuse to query them and emit a `LIMITATION:` response.
+2. **Add a Layer 3 principle for `team_abbr` vs `franchise_abbr`** teaching the era-specific vs franchise-generic distinction. Until this lands, the LLM will default to `team_abbr` filters and may miss cross-era rows for franchise-generic questions ("Raiders franchise all-time leaders" would return only 2020+ LV rows instead of OAK + LV).
+3. **Add a Layer 5 few-shot example** showing a franchise-generic query joining through `teams.franchise_abbr` so the pattern is concrete.
+
+Run `python tests/test_harness.py` after each prompt change to catch regressions before shipping.
 
 ## Portfolio Context
 

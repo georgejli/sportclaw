@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+
+<html class="light" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Synthetica V4 | Community Research Feed</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Inter:ital,opsz,wght@0,14..32,100..900;1,14..32,100..900&amp;family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    "colors": {
+                        "tertiary-fixed": "#a3f69c",
+                        "surface-variant": "#e2e3de",
+                        "on-primary-fixed-variant": "#004395",
+                        "surface-container-lowest": "#ffffff",
+                        "background": "#fafaf5",
+                        "secondary-fixed": "#e5e2e1",
+                        "on-secondary-fixed": "#1c1b1b",
+                        "tertiary-fixed-dim": "#88d982",
+                        "inverse-surface": "#2f312e",
+                        "on-secondary-fixed-variant": "#474746",
+                        "secondary-container": "#e2dfde",
+                        "primary-fixed-dim": "#adc6ff",
+                        "surface-tint": "#005ac2",
+                        "on-tertiary-fixed-variant": "#005312",
+                        "secondary-fixed-dim": "#c8c6c5",
+                        "surface-container": "#eeeee9",
+                        "on-error-container": "#93000a",
+                        "primary-fixed": "#d8e2ff",
+                        "on-background": "#1a1c19",
+                        "on-tertiary": "#ffffff",
+                        "on-tertiary-fixed": "#002204",
+                        "tertiary": "#186a22",
+                        "surface-container-high": "#e8e8e4",
+                        "error": "#ba1a1a",
+                        "primary-container": "#2170e4",
+                        "outline": "#727785",
+                        "surface-bright": "#fafaf5",
+                        "on-error": "#ffffff",
+                        "inverse-primary": "#adc6ff",
+                        "on-secondary-container": "#636262",
+                        "error-container": "#ffdad6",
+                        "on-primary-container": "#fefcff",
+                        "on-secondary": "#ffffff",
+                        "secondary": "#5f5e5e",
+                        "on-tertiary-container": "#f7fff1",
+                        "on-surface-variant": "#424754",
+                        "on-surface": "#1a1c19",
+                        "surface-container-low": "#f4f4ef",
+                        "surface": "#fafaf5",
+                        "on-primary-fixed": "#001a42",
+                        "outline-variant": "#c2c6d6",
+                        "on-primary": "#ffffff",
+                        "inverse-on-surface": "#f1f1ec",
+                        "surface-dim": "#dadad5",
+                        "primary": "#0058be",
+                        "tertiary-container": "#358438",
+                        "surface-container-highest": "#e2e3de"
+                    },
+                    "borderRadius": {
+                        "DEFAULT": "0.125rem",
+                        "lg": "0.25rem",
+                        "xl": "0.5rem",
+                        "full": "0.75rem"
+                    },
+                    "fontFamily": {
+                        "headline": ["Newsreader"],
+                        "body": ["Inter"],
+                        "label": ["Inter"]
+                    }
+                },
+            },
+        }
+    </script>
+<style>
+        .material-symbols-outlined {
+            font-variation-settings: 'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 24;
+        }
+        .serif-italic { font-family: 'Newsreader', serif; font-style: italic; }
+        .glass-nav {
+            background: rgba(250, 250, 245, 0.8);
+            backdrop-filter: blur(24px);
+        }
+    </style>
+</head>
+<body class="bg-background text-on-background font-body selection:bg-primary-fixed selection:text-on-primary-fixed">
+<!-- TopNavBar (The Anchor) -->
+<nav class="fixed top-0 w-full z-50 flex justify-between items-center px-8 h-16 w-full border-b border-[#c2c6d6]/20 bg-[#fafaf5]/80 dark:bg-[#1A1C19]/80 backdrop-blur-xl">
+<div class="flex items-center gap-8">
+<span class="text-2xl font-serif italic text-[#1A1C19] dark:text-[#fafaf5]">Synthetica V4</span>
+<div class="hidden md:flex items-center space-x-6">
+<a class="text-[#1A1C19]/60 dark:text-[#fafaf5]/60 hover:text-[#1A1C19] dark:hover:text-[#fafaf5] transition-colors font-label tracking-tight text-sm" href="#">Markets</a>
+<a class="text-[#3B82F6] border-b-2 border-[#3B82F6] font-medium font-label tracking-tight text-sm h-16 flex items-center" href="#">Feed</a>
+<a class="text-[#1A1C19]/60 dark:text-[#fafaf5]/60 hover:text-[#1A1C19] dark:hover:text-[#fafaf5] transition-colors font-label tracking-tight text-sm" href="#">Research</a>
+<a class="text-[#1A1C19]/60 dark:text-[#fafaf5]/60 hover:text-[#1A1C19] dark:hover:text-[#fafaf5] transition-colors font-label tracking-tight text-sm" href="#">Portfolio</a>
+</div>
+</div>
+<div class="flex items-center gap-4">
+<div class="bg-surface-container-low px-3 py-1.5 rounded-lg flex items-center gap-2 border border-outline-variant/10">
+<span class="material-symbols-outlined text-sm opacity-50">search</span>
+<input class="bg-transparent border-none focus:ring-0 text-sm p-0 w-48" placeholder="Search insights..." type="text"/>
+</div>
+<button class="material-symbols-outlined text-on-surface-variant hover:scale-95 transition-transform duration-200" data-icon="notifications">notifications</button>
+<button class="material-symbols-outlined text-on-surface-variant hover:scale-95 transition-transform duration-200" data-icon="account_circle">account_circle</button>
+</div>
+</nav>
+<!-- Sub-Navigation (Sports Category Tier) -->
+<div class="fixed top-16 w-full z-40 bg-surface/95 border-b border-outline-variant/5 backdrop-blur-md">
+<div class="max-w-7xl mx-auto px-8 flex items-center space-x-8 h-12 overflow-x-auto no-scrollbar">
+<button class="flex items-center gap-2 text-primary whitespace-nowrap font-label font-semibold text-[10px] uppercase tracking-widest border-b-2 border-primary h-12">
+<span class="material-symbols-outlined text-lg" data-icon="sports_basketball">sports_basketball</span>
+                Basketball
+            </button>
+<button class="flex items-center gap-2 text-on-surface/40 hover:text-on-surface whitespace-nowrap font-label font-semibold text-[10px] uppercase tracking-widest h-12 transition-colors">
+<span class="material-symbols-outlined text-lg" data-icon="sports_soccer">sports_soccer</span>
+                Football
+            </button>
+<button class="flex items-center gap-2 text-on-surface/40 hover:text-on-surface whitespace-nowrap font-label font-semibold text-[10px] uppercase tracking-widest h-12 transition-colors">
+<span class="material-symbols-outlined text-lg" data-icon="sports_tennis">sports_tennis</span>
+                Tennis
+            </button>
+<button class="flex items-center gap-2 text-on-surface/40 hover:text-on-surface whitespace-nowrap font-label font-semibold text-[10px] uppercase tracking-widest h-12 transition-colors">
+<span class="material-symbols-outlined text-lg" data-icon="sports_score">sports_score</span>
+                Racing
+            </button>
+</div>
+</div>
+<!-- Main Content Canvas -->
+<main class="pt-36 pb-20 px-8 max-w-7xl mx-auto">
+<!-- Hero Section: Featured Research -->
+<header class="mb-12 grid grid-cols-1 md:grid-cols-12 gap-8 items-end">
+<div class="md:col-span-8">
+<span class="font-label text-xs uppercase tracking-[0.2em] text-primary font-bold mb-4 block">Intelligence Report</span>
+<h1 class="font-headline text-5xl md:text-7xl leading-[1.1] text-on-background max-w-3xl">
+                    The Mathematical Shift in <span class="serif-italic">Modern Offense</span>
+</h1>
+</div>
+<div class="md:col-span-4 pb-2">
+<p class="font-body text-sm text-on-surface-variant leading-relaxed mb-6">
+                    How high-volume perimeter shooting is restructuring the market value of "3-and-D" specialists in the 2024 season.
+                </p>
+<div class="flex items-center gap-3">
+<img alt="Analyst" class="w-10 h-10 rounded-full grayscale hover:grayscale-0 transition-all duration-500" data-alt="professional headshot of a senior sports analyst in a studio setting with soft cinematic lighting" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAGeg0FQHCGZKCnfeJQ6D9Xc3dbfJjx0_qBuArniGBNDgKdp2IVqnDwVYiGR2JjHIrXZmqDcVjrULKyeI-p91wNDnoN6ynUvyr9NScQrhj_kfW08QAlLd0SrqEeXXXUXM8_U60NKluvugPs26OjSCXfGXTbmbqnstT8sOPZdVdE_UL7K6M_rZOOw30H0cjHj3m631R1URIhQM9WpGov62ONlAwFfpGje6y5CUM0ZNVA-bjFSH6Jxn4XrSPUqqyWo0iOJinvpCdtH2I"/>
+<div>
+<p class="text-xs font-label font-bold uppercase tracking-wider">Dr. Elias Vance</p>
+<p class="text-[10px] opacity-60">Lead Researcher, Synthetica</p>
+</div>
+</div>
+</div>
+</header>
+<!-- The Research Feed Bento Grid -->
+<div class="grid grid-cols-1 md:grid-cols-3 gap-8">
+<!-- Research Card 1: Staff Pick -->
+<article class="md:col-span-2 group bg-surface-container-low rounded-xl overflow-hidden hover:bg-surface-container transition-colors duration-300">
+<div class="p-8 h-full flex flex-col justify-between">
+<div>
+<div class="flex justify-between items-start mb-6">
+<span class="bg-tertiary-container text-tertiary px-3 py-1 rounded-full text-[10px] font-label font-bold uppercase tracking-widest">Growth Forecast</span>
+<span class="text-xs font-label opacity-40">12 MIN READ</span>
+</div>
+<h2 class="font-headline text-3xl mb-4 group-hover:text-primary transition-colors">Defensive Efficiency: The New Arbitrage in Live Betting</h2>
+<p class="font-body text-sm text-on-surface-variant leading-relaxed max-w-lg mb-8">
+                            An empirical analysis of second-half defensive rotations and their correlation with under-marketed spread movements.
+                        </p>
+</div>
+<div class="grid grid-cols-1 md:grid-cols-2 gap-8 items-end">
+<div class="bg-surface-container-lowest p-4 rounded-lg shadow-sm">
+<div class="flex justify-between items-end mb-4">
+<span class="text-[10px] font-label opacity-50 uppercase tracking-tighter">Win Prob. Matrix</span>
+<span class="text-xs text-tertiary font-bold">+14.2%</span>
+</div>
+<div class="h-24 flex items-end gap-1">
+<div class="w-full bg-tertiary/20 h-[40%] rounded-t-sm"></div>
+<div class="w-full bg-tertiary/20 h-[60%] rounded-t-sm"></div>
+<div class="w-full bg-tertiary/20 h-[45%] rounded-t-sm"></div>
+<div class="w-full bg-tertiary/20 h-[80%] rounded-t-sm"></div>
+<div class="w-full bg-tertiary h-[95%] rounded-t-sm"></div>
+</div>
+</div>
+<div class="flex justify-between items-center">
+<div class="flex items-center gap-2">
+<img alt="Researcher" class="w-8 h-8 rounded-full" data-alt="candid portrait of a young man with glasses in a modern office environment" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCGTpQtXON9s8q0YTIB6wj4WGDefvcGGCSfgZMCvZiJXT3YD6CyxAFzgEfKkFY1tjPr2XLzS6-q0EnmJbPxuVOzdux7Z37a2aDVL2-8kjcs6Tu2xlXc7PpVdIVpjG7whlvcIEOFTQ4CrSF5o168KZgys0cZqkNnPGGf6ZXm8aKU7wjWEomk_UrGrzorhibXLEHCdyNhTa1F47X8sKI9MPNhu1ZQPYm7a9dvYb5wRctlFPYtYuOelShkJQ-0EARKGBJkSR0ej25qV2c"/>
+<span class="text-xs font-label font-medium">Marcus Chen</span>
+</div>
+<button class="material-symbols-outlined text-on-surface-variant hover:text-primary" data-icon="bookmark">bookmark</button>
+</div>
+</div>
+</div>
+</article>
+<!-- Research Card 2: Community Insight -->
+<article class="bg-surface-container-low p-8 rounded-xl flex flex-col justify-between border-t-2 border-primary/10">
+<div>
+<span class="text-primary font-label text-[10px] font-black uppercase tracking-[0.2em] mb-4 block">Community Alpha</span>
+<h2 class="font-headline text-2xl mb-4 italic">The Overrated MVP Narrative</h2>
+<p class="font-body text-xs text-on-surface-variant leading-relaxed mb-6">
+                        Why voter fatigue is creating value in the "Most Improved" market versus the traditional headline races.
+                    </p>
+</div>
+<div>
+<div class="aspect-video bg-surface-container-highest rounded-lg mb-6 overflow-hidden">
+<div class="w-full h-full p-4 flex flex-col justify-center">
+<div class="flex justify-between items-baseline mb-1">
+<span class="text-[9px] font-label opacity-40">ALPHA SCORE</span>
+<span class="text-xl font-headline italic">92.4</span>
+</div>
+<div class="w-full h-1 bg-outline-variant/20 rounded-full">
+<div class="w-[92%] h-full bg-primary rounded-full"></div>
+</div>
+</div>
+</div>
+<div class="flex items-center justify-between">
+<span class="text-[10px] font-label opacity-60 italic">Posted 4h ago</span>
+<div class="flex items-center gap-1 text-primary">
+<span class="material-symbols-outlined text-sm" data-icon="bolt" style="font-variation-settings: 'FILL' 1;">bolt</span>
+<span class="text-xs font-bold font-label">2.4k</span>
+</div>
+</div>
+</div>
+</article>
+<!-- Research Card 3: Small Grid -->
+<article class="bg-surface p-6 rounded-xl border border-outline-variant/10 hover:shadow-xl hover:shadow-on-background/5 transition-all duration-300">
+<div class="flex items-center gap-4 mb-4">
+<div class="w-10 h-10 bg-error-container text-error rounded-full flex items-center justify-center">
+<span class="material-symbols-outlined" data-icon="warning">warning</span>
+</div>
+<h3 class="font-headline text-lg">Market Risk Alert: Rookie Wall Impact</h3>
+</div>
+<p class="font-body text-xs text-on-surface-variant mb-6">Historical data suggests a 15% drop in efficiency for top-5 picks post All-Star break.</p>
+<div class="flex items-center gap-2">
+<img alt="Researcher" class="w-6 h-6 rounded-full" data-alt="professional woman in a smart casual outfit in a minimalist space" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCWQGgvKmf7yuUXX2kqD3ZAiSICj8QKW_tfNqVgKPnYtKfqBY2khqwnBF-TbhCqATEXNhyuJclIPLuRNSTr_GnUBr7ZUSVFb49QSmzTXcWpowbxu3IHKNU9ze7-BSSz2V3EMUIn9t9pAB8fAERUAyh-mRqwRKaGUrbtWjL6u1iD6JPd6gy-9kvaHPtNnEEBa-1IyxgMXdcBQ1RhQHb8LdQ0UF6-50HYxy0idlguDtaUcLDyIhzulCLfhtFxJSjrRaWVHIrN6CTbwKM"/>
+<span class="text-[10px] font-label">Sarah Jenkins</span>
+</div>
+</article>
+<!-- Research Card 4: Detailed Community -->
+<article class="bg-surface p-6 rounded-xl border border-outline-variant/10 hover:shadow-xl hover:shadow-on-background/5 transition-all duration-300">
+<div class="flex items-center gap-4 mb-4">
+<div class="w-10 h-10 bg-tertiary-container text-tertiary rounded-full flex items-center justify-center">
+<span class="material-symbols-outlined" data-icon="trending_up">trending_up</span>
+</div>
+<h3 class="font-headline text-lg">European Prospect Value Models</h3>
+</div>
+<p class="font-body text-xs text-on-surface-variant mb-6">Analyzing the transition efficiency from EuroLeague to Domestic leagues.</p>
+<div class="flex items-center gap-2">
+<img alt="Researcher" class="w-6 h-6 rounded-full" data-alt="middle aged man with short hair looking confidently at the camera" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBP8jiLkU1w2OFsadVzyLiYHQ6Um4lLty9O8PcQ3Fz4lgpqbP5nw55MhFyoMmPpglDGPrBN3ksGDhkD7iORDW9vozlVCJlIMXsdE_TnF6LXOlKGJFt87gpLm1m44AYfCoCPsXEzsA8-xomWQPlz9j1dG4zrdhY6F_xBRRtWmdYDqLpRjQ4BKDgn6cOplD8HwLbpkAo46D2FURjEfAPzbaLY6mHdzcIWAuE7yE_YFKU-jjmfQtJuSU1EBZ5fg3ddRcViEs0iJwYqh64"/>
+<span class="text-[10px] font-label">Leo Petrov</span>
+</div>
+</article>
+<!-- Research Card 5: Detailed Community -->
+<article class="bg-surface p-6 rounded-xl border border-outline-variant/10 hover:shadow-xl hover:shadow-on-background/5 transition-all duration-300">
+<div class="flex items-center gap-4 mb-4">
+<div class="w-10 h-10 bg-primary-fixed text-primary rounded-full flex items-center justify-center">
+<span class="material-symbols-outlined" data-icon="query_stats">query_stats</span>
+</div>
+<h3 class="font-headline text-lg">Injury Report: Strategic Fading</h3>
+</div>
+<p class="font-body text-xs text-on-surface-variant mb-6">Why the market overreacts to back-to-back rest schedules.</p>
+<div class="flex items-center gap-2">
+<img alt="Researcher" class="w-6 h-6 rounded-full" data-alt="young designer with beard in a creative workspace" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBZYYoKDroMv5mdVOTI0Oqk7wuPFBD-UBCuCTPi-r40MR1t3qcC_6ryQWDvHenv3LnCOF5gJv4unnlp2wJbMGjIEe81LV7ck9NQ_nY2uWRzN_IjDbmSCEwhetCHSTWVoYvLROmOjiLwQsgZfFKJ8mQWiCDeIBa6sXqUZUcJX-HO1HzxWkrB3Ef2qvDTaO4L-DUCnXO04YJfLNnqr6dRo1lmAXig-jWO8DNDvJL3TWsbHbi5MPbStGUfxZbYdHTrY0KHGo56ZT36Xtw"/>
+<span class="text-[10px] font-label">James Hu</span>
+</div>
+</article>
+</div>
+<!-- Secondary Section: Emerging Trends -->
+<section class="mt-20">
+<div class="flex justify-between items-end mb-8 border-b border-outline-variant/20 pb-4">
+<h2 class="font-headline text-3xl">Live Prediction Markets</h2>
+<button class="font-label text-xs font-bold text-primary uppercase tracking-widest hover:underline decoration-2">View All Markets</button>
+</div>
+<div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+<div class="p-5 bg-surface-container-low rounded-lg group cursor-pointer hover:bg-surface-container transition-all">
+<div class="flex justify-between items-start mb-4">
+<span class="text-[9px] font-label opacity-50 uppercase tracking-widest">NBA Title</span>
+<span class="material-symbols-outlined text-sm opacity-20 group-hover:opacity-100 transition-opacity" data-icon="arrow_outward">arrow_outward</span>
+</div>
+<p class="font-body text-sm font-bold mb-1">Boston Celtics</p>
+<div class="flex items-center gap-2">
+<span class="text-xl font-headline italic">2.40</span>
+<span class="text-[10px] text-tertiary font-bold">−0.15</span>
+</div>
+</div>
+<div class="p-5 bg-surface-container-low rounded-lg group cursor-pointer hover:bg-surface-container transition-all">
+<div class="flex justify-between items-start mb-4">
+<span class="text-[9px] font-label opacity-50 uppercase tracking-widest">MVP Race</span>
+<span class="material-symbols-outlined text-sm opacity-20 group-hover:opacity-100 transition-opacity" data-icon="arrow_outward">arrow_outward</span>
+</div>
+<p class="font-body text-sm font-bold mb-1">Nikola Jokic</p>
+<div class="flex items-center gap-2">
+<span class="text-xl font-headline italic">1.85</span>
+<span class="text-[10px] text-error font-bold">+0.05</span>
+</div>
+</div>
+<div class="p-5 bg-surface-container-low rounded-lg group cursor-pointer hover:bg-surface-container transition-all">
+<div class="flex justify-between items-start mb-4">
+<span class="text-[9px] font-label opacity-50 uppercase tracking-widest">DPOY</span>
+<span class="material-symbols-outlined text-sm opacity-20 group-hover:opacity-100 transition-opacity" data-icon="arrow_outward">arrow_outward</span>
+</div>
+<p class="font-body text-sm font-bold mb-1">Rudy Gobert</p>
+<div class="flex items-center gap-2">
+<span class="text-xl font-headline italic">1.20</span>
+<span class="text-[10px] text-tertiary font-bold">−0.02</span>
+</div>
+</div>
+<div class="p-5 bg-surface-container-low rounded-lg group cursor-pointer hover:bg-surface-container transition-all">
+<div class="flex justify-between items-start mb-4">
+<span class="text-[9px] font-label opacity-50 uppercase tracking-widest">Rookie of Year</span>
+<span class="material-symbols-outlined text-sm opacity-20 group-hover:opacity-100 transition-opacity" data-icon="arrow_outward">arrow_outward</span>
+</div>
+<p class="font-body text-sm font-bold mb-1">Victor Wembanyama</p>
+<div class="flex items-center gap-2">
+<span class="text-xl font-headline italic">1.05</span>
+<span class="text-[10px] opacity-40">STABLE</span>
+</div>
+</div>
+</div>
+</section>
+</main>
+<!-- BottomNavBar (Mobile-only Anchor) -->
+<nav class="fixed bottom-0 left-0 w-full flex justify-around items-center h-14 px-6 md:hidden bg-[#fafaf5]/90 dark:bg-[#1A1C19]/90 backdrop-blur-md shadow-[0_-4px_12px_rgba(0,0,0,0.02)] z-40 border-t border-[#c2c6d6]/10">
+<button class="flex flex-col items-center justify-center text-[#1A1C19]/40 dark:text-[#fafaf5]/40 opacity-80 scale-110 duration-150">
+<span class="material-symbols-outlined text-xl" data-icon="sports_soccer">sports_soccer</span>
+<span class="font-semibold text-[10px] font-label">Football</span>
+</button>
+<button class="flex flex-col items-center justify-center text-[#3B82F6] dark:text-[#60a5fa] scale-110 duration-150">
+<span class="material-symbols-outlined text-xl" data-icon="sports_basketball" style="font-variation-settings: 'FILL' 1;">sports_basketball</span>
+<span class="font-semibold text-[10px] font-label">Basketball</span>
+</button>
+<button class="flex flex-col items-center justify-center text-[#1A1C19]/40 dark:text-[#fafaf5]/40 opacity-80 scale-110 duration-150">
+<span class="material-symbols-outlined text-xl" data-icon="sports_tennis">sports_tennis</span>
+<span class="font-semibold text-[10px] font-label">Tennis</span>
+</button>
+<button class="flex flex-col items-center justify-center text-[#1A1C19]/40 dark:text-[#fafaf5]/40 opacity-80 scale-110 duration-150">
+<span class="material-symbols-outlined text-xl" data-icon="sports_score">sports_score</span>
+<span class="font-semibold text-[10px] font-label">Racing</span>
+</button>
+</nav>
+</body></html>

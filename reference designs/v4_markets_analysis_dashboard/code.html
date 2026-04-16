@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+
+<html class="light" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Synthetica V4 | Market Analysis</title>
+<!-- Material Symbols -->
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<!-- Google Fonts -->
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&amp;family=Newsreader:ital,wght@0,400;0,600;0,700;1,400;1,600&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<!-- Tailwind CSS -->
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+      tailwind.config = {
+        darkMode: "class",
+        theme: {
+          extend: {
+            "colors": {
+                    "tertiary-fixed": "#a3f69c",
+                    "surface-variant": "#e2e3de",
+                    "on-primary-fixed-variant": "#004395",
+                    "surface-container-lowest": "#ffffff",
+                    "background": "#fafaf5",
+                    "secondary-fixed": "#e5e2e1",
+                    "on-secondary-fixed": "#1c1b1b",
+                    "tertiary-fixed-dim": "#88d982",
+                    "inverse-surface": "#2f312e",
+                    "on-secondary-fixed-variant": "#474746",
+                    "secondary-container": "#e2dfde",
+                    "primary-fixed-dim": "#adc6ff",
+                    "surface-tint": "#005ac2",
+                    "on-tertiary-fixed-variant": "#005312",
+                    "secondary-fixed-dim": "#c8c6c5",
+                    "surface-container": "#eeeee9",
+                    "on-error-container": "#93000a",
+                    "primary-fixed": "#d8e2ff",
+                    "on-background": "#1a1c19",
+                    "on-tertiary": "#ffffff",
+                    "on-tertiary-fixed": "#002204",
+                    "tertiary": "#186a22",
+                    "surface-container-high": "#e8e8e4",
+                    "error": "#ba1a1a",
+                    "primary-container": "#2170e4",
+                    "outline": "#727785",
+                    "surface-bright": "#fafaf5",
+                    "on-error": "#ffffff",
+                    "inverse-primary": "#adc6ff",
+                    "on-secondary-container": "#636262",
+                    "error-container": "#ffdad6",
+                    "on-primary-container": "#fefcff",
+                    "on-secondary": "#ffffff",
+                    "secondary": "#5f5e5e",
+                    "on-tertiary-container": "#f7fff1",
+                    "on-surface-variant": "#424754",
+                    "on-surface": "#1a1c19",
+                    "surface-container-low": "#f4f4ef",
+                    "surface": "#fafaf5",
+                    "on-primary-fixed": "#001a42",
+                    "outline-variant": "#c2c6d6",
+                    "on-primary": "#ffffff",
+                    "inverse-on-surface": "#f1f1ec",
+                    "surface-dim": "#dadad5",
+                    "primary": "#0058be",
+                    "tertiary-container": "#358438",
+                    "surface-container-highest": "#e2e3de"
+            },
+            "borderRadius": {
+                    "DEFAULT": "0.125rem",
+                    "lg": "0.25rem",
+                    "xl": "0.5rem",
+                    "full": "0.75rem"
+            },
+            "fontFamily": {
+                    "headline": ["Newsreader", "serif"],
+                    "body": ["Inter", "sans-serif"],
+                    "label": ["Inter", "sans-serif"]
+            }
+          },
+        },
+      }
+    </script>
+<style>
+        .material-symbols-outlined {
+            font-variation-settings: 'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 24;
+            font-size: 20px;
+        }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        .glass-panel {
+            background: rgba(250, 250, 245, 0.8);
+            backdrop-filter: blur(24px);
+        }
+    </style>
+</head>
+<body class="bg-background text-on-background font-body selection:bg-primary/20">
+<!-- TopNavBar (Shared Component Execution) -->
+<header class="fixed top-0 w-full z-50 bg-[#fafaf5]/80 dark:bg-[#1A1C19]/80 backdrop-blur-xl flex justify-between items-center px-8 h-16 w-full border-b border-[#c2c6d6]/20 shadow-sm dark:shadow-none">
+<div class="flex items-center gap-8">
+<span class="text-2xl font-serif italic text-[#1A1C19] dark:text-[#fafaf5]">Synthetica V4</span>
+<nav class="hidden md:flex items-center space-x-6">
+<a class="text-[#3B82F6] border-b-2 border-[#3B82F6] font-medium py-5 text-sm tracking-tight transition-colors" href="#">Markets</a>
+<a class="text-[#1A1C19]/60 dark:text-[#fafaf5]/60 hover:text-[#1A1C19] dark:hover:text-[#fafaf5] text-sm tracking-tight transition-colors" href="#">Feed</a>
+<a class="text-[#1A1C19]/60 dark:text-[#fafaf5]/60 hover:text-[#1A1C19] dark:hover:text-[#fafaf5] text-sm tracking-tight transition-colors" href="#">Research</a>
+<a class="text-[#1A1C19]/60 dark:text-[#fafaf5]/60 hover:text-[#1A1C19] dark:hover:text-[#fafaf5] text-sm tracking-tight transition-colors" href="#">Portfolio</a>
+</nav>
+</div>
+<div class="flex items-center gap-4">
+<button class="p-2 rounded-full hover:bg-[#f4f4ef] transition-colors">
+<span class="material-symbols-outlined text-on-surface-variant">notifications</span>
+</button>
+<button class="p-2 rounded-full hover:bg-[#f4f4ef] transition-colors">
+<span class="material-symbols-outlined text-on-surface-variant">account_circle</span>
+</button>
+</div>
+</header>
+<!-- Sub-Navigation (Sports Categories) -->
+<div class="fixed top-16 w-full z-40 bg-surface-container-low/95 backdrop-blur-md border-b border-outline-variant/10">
+<div class="max-w-[1440px] mx-auto px-8 h-12 flex items-center gap-8">
+<a class="text-primary font-semibold text-xs uppercase tracking-[0.15em] flex items-center gap-2" href="#">
+<span class="material-symbols-outlined text-[18px]">sports_soccer</span> Football
+            </a>
+<a class="text-on-surface-variant hover:text-on-surface transition-colors font-medium text-xs uppercase tracking-[0.15em] flex items-center gap-2" href="#">
+<span class="material-symbols-outlined text-[18px]">sports_basketball</span> Basketball
+            </a>
+<a class="text-on-surface-variant hover:text-on-surface transition-colors font-medium text-xs uppercase tracking-[0.15em] flex items-center gap-2" href="#">
+<span class="material-symbols-outlined text-[18px]">sports_tennis</span> Tennis
+            </a>
+<a class="text-on-surface-variant hover:text-on-surface transition-colors font-medium text-xs uppercase tracking-[0.15em] flex items-center gap-2" href="#">
+<span class="material-symbols-outlined text-[18px]">sports_score</span> F1 Racing
+            </a>
+</div>
+</div>
+<main class="pt-32 pb-24 max-w-[1440px] mx-auto px-8">
+<!-- Header & Editorial Section -->
+<section class="mb-12 grid grid-cols-1 lg:grid-cols-12 gap-8">
+<div class="lg:col-span-8">
+<p class="font-label text-xs font-semibold uppercase tracking-widest text-primary mb-2">Market Intelligence Report</p>
+<h1 class="font-headline text-5xl lg:text-7xl font-bold tracking-tight text-on-background leading-tight mb-6">
+                    The Q4 Volatility Shift: <span class="italic font-normal">Macro Analysis</span>
+</h1>
+<div class="bg-surface-container-low p-6 rounded-xl relative overflow-hidden">
+<div class="relative z-10">
+<h3 class="font-headline text-xl font-semibold mb-3 italic">"Institutional volume is pivoting towards low-probability upsets in the Premiership markets."</h3>
+<p class="text-on-surface-variant text-sm leading-relaxed max-w-2xl">
+                            Our AI liquidity engines have identified a 14% increase in hedging activity within the mid-table European football bracket. This signals a broader trend of risk reallocation as the primary season narratives begin to solidify.
+                        </p>
+</div>
+</div>
+</div>
+<div class="lg:col-span-4 flex flex-col justify-end">
+<div class="bg-surface-container-highest p-6 rounded-xl">
+<p class="font-label text-[10px] font-bold uppercase tracking-tighter text-on-surface/40 mb-4">Signal Strength</p>
+<div class="flex items-baseline gap-2 mb-2">
+<span class="text-4xl font-headline font-bold">88.4%</span>
+<span class="text-tertiary text-xs font-bold">+2.1% from baseline</span>
+</div>
+<div class="w-full bg-surface-container h-1 rounded-full overflow-hidden">
+<div class="bg-primary h-full w-[88%]"></div>
+</div>
+</div>
+</div>
+</section>
+<!-- Main Dashboard Bento Grid -->
+<div class="grid grid-cols-1 md:grid-cols-12 gap-6">
+<!-- Primary Market Block (Kalshi Style) -->
+<div class="md:col-span-8 lg:col-span-6 bg-surface-container-lowest p-8 rounded-xl shadow-[0px_12px_32px_rgba(26,28,25,0.04)] flex flex-col justify-between min-h-[400px]">
+<div>
+<div class="flex justify-between items-start mb-8">
+<div class="bg-surface-container-low px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">Live Contract</div>
+<span class="material-symbols-outlined text-outline-variant">trending_up</span>
+</div>
+<h2 class="font-headline text-3xl font-semibold leading-tight mb-8">Will Manchester City win the UCL with a clean sheet in the final?</h2>
+<div class="grid grid-cols-2 gap-4">
+<button class="group flex flex-col items-center justify-center p-6 bg-surface-container-low rounded-lg hover:bg-primary transition-all duration-300">
+<span class="font-label text-xs uppercase font-bold tracking-widest mb-2 group-hover:text-on-primary text-on-surface-variant">Yes</span>
+<span class="text-3xl font-headline font-bold group-hover:text-on-primary">42¢</span>
+</button>
+<button class="group flex flex-col items-center justify-center p-6 bg-surface-container-low rounded-lg hover:bg-error transition-all duration-300">
+<span class="font-label text-xs uppercase font-bold tracking-widest mb-2 group-hover:text-on-primary text-on-surface-variant">No</span>
+<span class="text-3xl font-headline font-bold group-hover:text-on-primary">58¢</span>
+</button>
+</div>
+</div>
+<div class="mt-8 flex justify-between items-center border-t border-outline-variant/10 pt-6">
+<div class="flex gap-4">
+<div>
+<p class="font-label text-[10px] text-on-surface-variant/60 uppercase font-bold">Vol (24h)</p>
+<p class="font-label text-xs font-semibold">$1.42M</p>
+</div>
+<div>
+<p class="font-label text-[10px] text-on-surface-variant/60 uppercase font-bold">Open Interest</p>
+<p class="font-label text-xs font-semibold">$8.9M</p>
+</div>
+</div>
+<p class="font-label text-[10px] text-primary uppercase font-bold tracking-widest">Expires May 31</p>
+</div>
+</div>
+<!-- Heatmap Visualization Block -->
+<div class="md:col-span-4 lg:col-span-3 bg-surface-container-low p-6 rounded-xl flex flex-col">
+<h3 class="font-label text-xs font-bold uppercase tracking-widest text-on-surface-variant mb-6">Efficiency Cluster</h3>
+<div class="flex-grow grid grid-cols-4 gap-2">
+<!-- Heatmap Grid Simulation -->
+<div class="bg-tertiary-container/40 rounded-sm"></div>
+<div class="bg-tertiary-container/60 rounded-sm"></div>
+<div class="bg-tertiary-container/20 rounded-sm"></div>
+<div class="bg-tertiary-container/80 rounded-sm"></div>
+<div class="bg-tertiary-container/30 rounded-sm"></div>
+<div class="bg-primary-container/20 rounded-sm"></div>
+<div class="bg-primary-container/40 rounded-sm"></div>
+<div class="bg-tertiary-container/50 rounded-sm"></div>
+<div class="bg-tertiary-container/10 rounded-sm"></div>
+<div class="bg-primary-container/60 rounded-sm"></div>
+<div class="bg-primary-container/80 rounded-sm"></div>
+<div class="bg-tertiary-container/20 rounded-sm"></div>
+<div class="bg-tertiary-container/50 rounded-sm"></div>
+<div class="bg-tertiary-container/30 rounded-sm"></div>
+<div class="bg-tertiary-container/10 rounded-sm"></div>
+<div class="bg-error-container/20 rounded-sm"></div>
+</div>
+<div class="mt-6">
+<p class="text-xs text-on-surface-variant leading-tight">Current distribution shows high liquidity density in <span class="font-bold text-tertiary">Optimistic Outcomes</span>.</p>
+</div>
+</div>
+<!-- Data Card -->
+<div class="md:col-span-6 lg:col-span-3 bg-on-background p-6 rounded-xl flex flex-col justify-between">
+<div class="flex justify-between items-center text-background/40">
+<span class="font-label text-[10px] uppercase font-bold tracking-widest">Network Load</span>
+<span class="material-symbols-outlined text-sm">electric_bolt</span>
+</div>
+<div>
+<h4 class="text-background text-3xl font-headline font-bold mb-1">0.02ms</h4>
+<p class="text-background/60 text-xs leading-relaxed">Execution latency on current tier matching.</p>
+</div>
+<div class="pt-4 border-t border-background/10">
+<img alt="abstract visualization of high frequency data streams" class="w-full h-12 object-cover rounded grayscale contrast-125 opacity-50" data-alt="abstract tech visualization of white glowing lines on black background representing high speed data transmission" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCuw5AszsBEyLggvmZ7aEY67VM8gevCRzma2CqIrBBzRHZFy97In1YZtEwurVymwiejPdUmgZWAiJb_sWLIuLpPECyhV7s42scZwmSdChRkw1uQQYBJ0ms-BKcRwUj2ARz7jKd9vrZaWq29tLf_nMFIAxlBDE0lLTkqJOVHtqVx-L79JnsNOwXvz_eQig_zXnxd1rSs0q7JfeUU-5_PnlIquGwnMG2ul-dUp-jGDwrMyEoUWaObdMOHRCqHup1cF0OSZwwZvVUFbfc"/>
+</div>
+</div>
+<!-- News & Editorial Strip -->
+<div class="md:col-span-6 lg:col-span-12 grid grid-cols-1 lg:grid-cols-3 gap-6">
+<div class="bg-surface-container-low p-6 rounded-xl flex items-center gap-4">
+<div class="w-12 h-12 rounded-full bg-surface-container-highest flex items-center justify-center">
+<span class="material-symbols-outlined text-primary">psychology</span>
+</div>
+<div>
+<p class="font-label text-[10px] font-bold uppercase tracking-widest text-primary mb-1">Quick Take</p>
+<p class="text-sm font-semibold text-on-surface italic leading-snug">"Formula 1 markets are pricing in a wet race in Monaco—over 72% probability."</p>
+</div>
+</div>
+<div class="bg-surface-container-low p-6 rounded-xl flex items-center gap-4 border-l-4 border-tertiary">
+<div>
+<p class="font-label text-[10px] font-bold uppercase tracking-widest text-tertiary mb-1">Alpha Alert</p>
+<p class="text-sm font-semibold text-on-surface italic leading-snug">"Historical trends favor underdog tennis seeds in first-round grass tournaments."</p>
+</div>
+</div>
+<div class="bg-surface-container-low p-6 rounded-xl flex items-center gap-4">
+<div class="w-12 h-12 rounded-full bg-surface-container-highest flex items-center justify-center">
+<span class="material-symbols-outlined text-on-surface-variant">history</span>
+</div>
+<div>
+<p class="font-label text-[10px] font-bold uppercase tracking-widest text-on-surface-variant mb-1">Last Update</p>
+<p class="text-sm font-semibold text-on-surface italic leading-snug">Syncing global exchanges... 100% complete. All bookies reconciled.</p>
+</div>
+</div>
+</div>
+<!-- Secondary Grid - Analysis Focus -->
+<div class="md:col-span-12 lg:col-span-4 bg-surface p-8 border-r border-outline-variant/10 flex flex-col gap-8">
+<h3 class="font-headline text-2xl font-bold italic">Top Research Streams</h3>
+<div class="space-y-6">
+<div class="group cursor-pointer">
+<p class="font-label text-[10px] font-bold text-primary tracking-widest uppercase mb-1">Drafts</p>
+<h4 class="text-lg font-headline font-semibold group-hover:underline">The Impact of Weather on ATP Service Efficiency</h4>
+<p class="text-xs text-on-surface-variant mt-1">Updated 2m ago</p>
+</div>
+<div class="group cursor-pointer">
+<p class="font-label text-[10px] font-bold text-on-surface-variant/40 tracking-widest uppercase mb-1">NBA Predictions</p>
+<h4 class="text-lg font-headline font-semibold group-hover:underline">Three-Point Variance in High Altitude Arenas</h4>
+<p class="text-xs text-on-surface-variant mt-1">Updated 4h ago</p>
+</div>
+<div class="group cursor-pointer">
+<p class="font-label text-[10px] font-bold text-on-surface-variant/40 tracking-widest uppercase mb-1">Market Analysis</p>
+<h4 class="text-lg font-headline font-semibold group-hover:underline">Arbitrage Gaps: Pinnacle vs. Local Exchanges</h4>
+<p class="text-xs text-on-surface-variant mt-1">Updated 12h ago</p>
+</div>
+</div>
+</div>
+<div class="md:col-span-12 lg:col-span-8 grid grid-cols-1 md:grid-cols-2 gap-6">
+<!-- Data Card 3 -->
+<div class="bg-surface-container-low rounded-xl p-6 relative group overflow-hidden">
+<img alt="close up of premium carbon fiber racing car steering wheel" class="absolute inset-0 w-full h-full object-cover opacity-10 group-hover:opacity-20 transition-opacity duration-500 grayscale" data-alt="close up macro shot of a sleek carbon fiber racing car steering wheel with illuminated buttons and minimalist leather texture" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCuzj1qOAhJimVGpBP1gAcQt3Aeexk81wqdUXByFl6fzzDNq5IVxmpVwiUQPDWhH7m23z-ULzpJjO4_jqNoHGWjznM-em3w5msvggC0GDCpDWB4jSYs_O0FDsOfcpGnR5CSLDXkOGoYqYDQhH1LkmIUrOF4iL4RT95AHGMD_u9aJDTwZ2OAtyQcz3E8pvEc_7CikGs_QvnPOa6VHS02LPyZj2ukizsPtQ6lWHWtw2hNojk1MYSIAfOYr0I2SsQi-733BMqg5vZNS7Q"/>
+<div class="relative z-10 flex flex-col h-full justify-between">
+<div>
+<div class="flex items-center gap-2 mb-4">
+<span class="w-2 h-2 rounded-full bg-primary animate-pulse"></span>
+<span class="font-label text-[10px] font-bold uppercase tracking-[0.2em] text-on-surface-variant">F1 Sprint Markets</span>
+</div>
+<h3 class="font-headline text-2xl font-bold">Hamilton vs. Verstappen: <br/>Lap 1 Lead Index</h3>
+</div>
+<button class="bg-on-background text-background font-label text-[10px] font-bold uppercase tracking-widest px-4 py-2 rounded self-start mt-6 group-hover:bg-primary transition-colors">Analyze Alpha</button>
+</div>
+</div>
+<!-- Simple Metric List -->
+<div class="bg-surface-container-highest rounded-xl p-8 flex flex-col justify-between">
+<h3 class="font-label text-xs font-bold uppercase tracking-widest mb-6">Market Health</h3>
+<div class="space-y-4">
+<div class="flex justify-between items-end border-b border-on-surface/5 pb-2">
+<span class="text-sm font-medium">Liquidity Score</span>
+<span class="font-headline text-xl font-bold">9.2</span>
+</div>
+<div class="flex justify-between items-end border-b border-on-surface/5 pb-2">
+<span class="text-sm font-medium">Spreads (Avg)</span>
+<span class="font-headline text-xl font-bold">0.4%</span>
+</div>
+<div class="flex justify-between items-end border-b border-on-surface/5 pb-2">
+<span class="text-sm font-medium">Oracle Sync</span>
+<span class="font-headline text-xl font-bold text-tertiary">Live</span>
+</div>
+<div class="flex justify-between items-end border-b border-on-surface/5 pb-2">
+<span class="text-sm font-medium">Sentiment Shift</span>
+<span class="font-headline text-xl font-bold text-error">-0.12</span>
+</div>
+</div>
+</div>
+</div>
+</div>
+</main>
+<!-- BottomNavBar (Mobile Only Shared Component) -->
+<nav class="fixed bottom-0 left-0 w-full flex justify-around items-center h-14 px-6 md:hidden bg-[#fafaf5]/90 dark:bg-[#1A1C19]/90 backdrop-blur-md border-t border-[#c2c6d6]/10 shadow-[0_-4px_12px_rgba(0,0,0,0.02)] z-40">
+<a class="flex flex-col items-center justify-center text-[#3B82F6] dark:text-[#60a5fa]" href="#">
+<span class="material-symbols-outlined">sports_soccer</span>
+<span class="font-semibold text-[10px] tracking-tight">Football</span>
+</a>
+<a class="flex flex-col items-center justify-center text-[#1A1C19]/40 dark:text-[#fafaf5]/40" href="#">
+<span class="material-symbols-outlined">sports_basketball</span>
+<span class="font-semibold text-[10px] tracking-tight">Basketball</span>
+</a>
+<a class="flex flex-col items-center justify-center text-[#1A1C19]/40 dark:text-[#fafaf5]/40" href="#">
+<span class="material-symbols-outlined">sports_tennis</span>
+<span class="font-semibold text-[10px] tracking-tight">Tennis</span>
+</a>
+<a class="flex flex-col items-center justify-center text-[#1A1C19]/40 dark:text-[#fafaf5]/40" href="#">
+<span class="material-symbols-outlined">sports_score</span>
+<span class="font-semibold text-[10px] tracking-tight">Racing</span>
+</a>
+</nav>
+</body></html>

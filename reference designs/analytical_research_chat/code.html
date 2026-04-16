@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+
+<html class="light" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,400&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    "colors": {
+                        "on-primary": "#ffffff",
+                        "outline": "#727785",
+                        "surface-container": "#eeeee9",
+                        "secondary-fixed-dim": "#c8c6c5",
+                        "secondary": "#5f5e5e",
+                        "tertiary-fixed": "#a3f69c",
+                        "secondary-fixed": "#e5e2e1",
+                        "primary": "#0058be",
+                        "on-surface-variant": "#424754",
+                        "primary-container": "#2170e4",
+                        "surface-container-lowest": "#ffffff",
+                        "primary-fixed": "#d8e2ff",
+                        "on-secondary-fixed": "#1c1b1b",
+                        "on-secondary-fixed-variant": "#474746",
+                        "outline-variant": "#c2c6d6",
+                        "on-error": "#ffffff",
+                        "tertiary-container": "#358438",
+                        "inverse-on-surface": "#f1f1ec",
+                        "background": "#fafaf5",
+                        "surface-dim": "#dadad5",
+                        "on-primary-container": "#fefcff",
+                        "on-primary-fixed-variant": "#004395",
+                        "on-surface": "#1a1c19",
+                        "on-error-container": "#93000a",
+                        "surface-container-low": "#f4f4ef",
+                        "on-secondary": "#ffffff",
+                        "error-container": "#ffdad6",
+                        "secondary-container": "#e2dfde",
+                        "inverse-primary": "#adc6ff",
+                        "surface": "#fafaf5",
+                        "surface-tint": "#005ac2",
+                        "error": "#ba1a1a",
+                        "primary-fixed-dim": "#adc6ff",
+                        "surface-container-high": "#e8e8e4",
+                        "on-tertiary": "#ffffff",
+                        "on-tertiary-container": "#f7fff1",
+                        "on-primary-fixed": "#001a42",
+                        "inverse-surface": "#2f312e",
+                        "on-tertiary-fixed": "#002204",
+                        "surface-bright": "#fafaf5",
+                        "surface-variant": "#e2e3de",
+                        "tertiary-fixed-dim": "#88d982",
+                        "on-background": "#1a1c19",
+                        "on-secondary-container": "#636262",
+                        "on-tertiary-fixed-variant": "#005312",
+                        "surface-container-highest": "#e2e3de",
+                        "tertiary": "#186a22"
+                    },
+                    "borderRadius": {
+                        "DEFAULT": "0.125rem",
+                        "lg": "0.25rem",
+                        "xl": "0.5rem",
+                        "full": "0.75rem"
+                    },
+                    "fontFamily": {
+                        "headline": ["Newsreader"],
+                        "body": ["Inter"],
+                        "label": ["Inter"]
+                    }
+                },
+            },
+        }
+    </script>
+<style>
+        .material-symbols-outlined {
+            font-variation-settings: 'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 24;
+            font-size: 20px;
+        }
+        .glass-nav {
+            background: rgba(255, 255, 255, 0.8);
+            backdrop-filter: blur(24px);
+        }
+        .gradient-btn {
+            background: linear-gradient(135deg, #0058be 0%, #2170e4 100%);
+        }
+        .newsreader { font-family: 'Newsreader', serif; }
+        .inter { font-family: 'Inter', sans-serif; }
+    </style>
+</head>
+<body class="bg-background text-on-surface font-body selection:bg-primary-fixed">
+<!-- TopNavBar -->
+<nav class="fixed top-0 w-full z-50 glass-nav shadow-sm">
+<div class="flex justify-between items-center px-6 py-4 max-w-screen-2xl mx-auto">
+<div class="flex items-center gap-8">
+<span class="text-2xl font-bold tracking-tighter text-stone-900 newsreader">Synthetica</span>
+<div class="hidden md:flex gap-6 inter text-sm font-medium">
+<a class="text-stone-500 hover:text-blue-500 transition-colors" href="#">Markets</a>
+<a class="text-blue-600 border-b-2 border-blue-600" href="#">Research</a>
+<a class="text-stone-500 hover:text-blue-500 transition-colors" href="#">Feed</a>
+<a class="text-stone-500 hover:text-blue-500 transition-colors" href="#">Profile</a>
+</div>
+</div>
+<div class="flex items-center gap-4">
+<button class="p-2 text-stone-500 hover:text-blue-500 transition-colors">
+<span class="material-symbols-outlined">notifications</span>
+</button>
+<button class="p-2 text-stone-500 hover:text-blue-500 transition-colors">
+<span class="material-symbols-outlined">account_circle</span>
+</button>
+</div>
+</div>
+</nav>
+<!-- SideNavBar (Hidden on Mobile) -->
+<aside class="hidden lg:flex flex-col p-4 border-r border-stone-200/20 h-screen w-64 fixed left-0 top-0 pt-24 bg-stone-50">
+<div class="mb-8 px-2">
+<h3 class="text-xs uppercase tracking-widest font-bold text-stone-400 mb-4">Global Markets</h3>
+<div class="flex items-center gap-3 p-2 bg-stone-200 rounded-r-lg">
+<span class="material-symbols-outlined text-blue-600">sports_soccer</span>
+<span class="text-xs font-bold tracking-widest uppercase">Football</span>
+</div>
+<div class="flex items-center gap-3 p-2 text-stone-500 hover:bg-stone-100 transition-all cursor-pointer">
+<span class="material-symbols-outlined">sports_basketball</span>
+<span class="text-xs font-bold tracking-widest uppercase">Basketball</span>
+</div>
+<div class="flex items-center gap-3 p-2 text-stone-500 hover:bg-stone-100 transition-all cursor-pointer">
+<span class="material-symbols-outlined">sports_tennis</span>
+<span class="text-xs font-bold tracking-widest uppercase">Tennis</span>
+</div>
+<div class="flex items-center gap-3 p-2 text-stone-500 hover:bg-stone-100 transition-all cursor-pointer">
+<span class="material-symbols-outlined">sports_score</span>
+<span class="text-xs font-bold tracking-widest uppercase">F1</span>
+</div>
+<div class="flex items-center gap-3 p-2 text-stone-500 hover:bg-stone-100 transition-all cursor-pointer">
+<span class="material-symbols-outlined">query_stats</span>
+<span class="text-xs font-bold tracking-widest uppercase">Predictions</span>
+</div>
+</div>
+<div class="mt-auto px-2 space-y-2">
+<div class="flex items-center gap-3 p-2 text-stone-500 hover:bg-stone-100 cursor-pointer">
+<span class="material-symbols-outlined">settings</span>
+<span class="text-xs font-bold tracking-widest uppercase">Settings</span>
+</div>
+<div class="flex items-center gap-3 p-2 text-stone-500 hover:bg-stone-100 cursor-pointer">
+<span class="material-symbols-outlined">help_outline</span>
+<span class="text-xs font-bold tracking-widest uppercase">Support</span>
+</div>
+</div>
+</aside>
+<!-- Main Content Canvas -->
+<main class="lg:ml-64 pt-24 pb-32 px-4 md:px-8 max-w-5xl mx-auto min-h-screen">
+<!-- Chat Interface Start -->
+<div class="space-y-12">
+<!-- User Query Bubble -->
+<div class="flex flex-col items-end gap-2 max-w-3xl ml-auto">
+<div class="bg-surface-container-high px-6 py-4 rounded-xl rounded-tr-none text-on-surface shadow-sm">
+<p class="inter text-[1.125rem] leading-relaxed">Analyze how Joel Embiid's recent injury affects the Sixers' championship probability and the MVP race.</p>
+</div>
+<span class="inter text-[0.7rem] font-bold uppercase tracking-tighter text-outline opacity-60">Today at 2:14 PM</span>
+</div>
+<!-- AI Response Container -->
+<div class="flex flex-col items-start gap-6 w-full">
+<div class="flex items-center gap-3 mb-2">
+<div class="w-8 h-8 rounded-full gradient-btn flex items-center justify-center text-white">
+<span class="material-symbols-outlined !text-[16px]">psychology</span>
+</div>
+<span class="inter text-[0.75rem] font-bold uppercase tracking-widest text-primary">Synthetica Intelligence</span>
+</div>
+<!-- Editorial Response Text -->
+<div class="space-y-6 max-w-4xl">
+<h2 class="newsreader text-4xl font-medium tracking-tight leading-tight text-on-background">
+                        While the physical loss is significant, the mathematical ripple effect is even more pronounced across the Eastern Conference landscape.
+                    </h2>
+<p class="newsreader text-xl text-on-surface-variant leading-relaxed">
+                        The 76ers’ dependence on Joel Embiid’s usage rate (38.4%) creates a catastrophic vacuum. Without his defensive gravity, our simulations indicate a defensive rating drop of 7.2 points per 100 possessions, effectively moving Philadelphia from a Top-3 contender to a "Play-In" volatility profile.
+                    </p>
+</div>
+<!-- Bento Grid / Data Widgets -->
+<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-6 w-full">
+<!-- Probability Shift Chart (Bento Large) -->
+<div class="lg:col-span-8 bg-surface-container-low p-8 rounded-xl flex flex-col gap-8 relative overflow-hidden">
+<div>
+<span class="inter text-[0.75rem] font-bold uppercase tracking-widest text-outline">Probability Shift</span>
+<h3 class="newsreader text-2xl mt-1">Championship Win %</h3>
+</div>
+<div class="flex items-end gap-12 h-48 mb-4">
+<div class="flex flex-col items-center gap-4 w-full">
+<div class="w-full bg-primary-container/20 rounded-t-lg relative group overflow-hidden" style="height: 100%;">
+<div class="absolute bottom-0 w-full bg-primary-container h-[85%]"></div>
+<span class="absolute top-4 left-1/2 -translate-x-1/2 font-bold inter text-primary">14.2%</span>
+</div>
+<span class="inter text-[0.75rem] font-bold uppercase tracking-tighter">Pre-Injury</span>
+</div>
+<div class="flex flex-col items-center gap-4 w-full">
+<div class="w-full bg-error-container/20 rounded-t-lg relative overflow-hidden" style="height: 100%;">
+<div class="absolute bottom-0 w-full bg-error h-[28%]"></div>
+<span class="absolute top-4 left-1/2 -translate-x-1/2 font-bold inter text-error">4.1%</span>
+</div>
+<span class="inter text-[0.75rem] font-bold uppercase tracking-tighter">Current</span>
+</div>
+</div>
+<div class="bg-surface-container-highest p-4 rounded-lg">
+<p class="inter text-sm text-on-surface-variant italic">The 71% relative decrease in title probability represents the largest single-player impact recorded this season.</p>
+</div>
+</div>
+<!-- Market Impact Table (Bento Side) -->
+<div class="lg:col-span-4 bg-surface-container-lowest p-6 rounded-xl border border-outline-variant/10 flex flex-col gap-6">
+<span class="inter text-[0.75rem] font-bold uppercase tracking-widest text-outline">Market Impact</span>
+<h3 class="inter text-lg font-bold tracking-tight">MVP Odds Movement</h3>
+<div class="space-y-4">
+<div class="flex justify-between items-center py-2 border-b border-outline-variant/10">
+<span class="inter text-sm font-medium">Joel Embiid</span>
+<div class="flex items-center gap-2">
+<span class="inter text-xs text-outline line-through">+120</span>
+<span class="inter text-sm font-bold text-error">+2200</span>
+</div>
+</div>
+<div class="flex justify-between items-center py-2 border-b border-outline-variant/10">
+<span class="inter text-sm font-medium">Nikola Jokic</span>
+<div class="flex items-center gap-2">
+<span class="inter text-xs text-outline line-through">+250</span>
+<span class="inter text-sm font-bold text-tertiary">-110</span>
+</div>
+</div>
+<div class="flex justify-between items-center py-2 border-b border-outline-variant/10">
+<span class="inter text-sm font-medium">Shai G.A.</span>
+<div class="flex items-center gap-2">
+<span class="inter text-xs text-outline line-through">+400</span>
+<span class="inter text-sm font-bold text-tertiary">+250</span>
+</div>
+</div>
+</div>
+<div class="mt-auto p-4 bg-error-container rounded-lg">
+<div class="flex items-center gap-2 text-error font-bold inter text-xs uppercase mb-1">
+<span class="material-symbols-outlined !text-[14px]">warning</span>
+                                Risk Warning
+                            </div>
+<p class="inter text-xs text-on-error-container leading-snug">Eligibility criteria (65 games) likely eliminates Embiid from contention by Feb 24.</p>
+</div>
+</div>
+<!-- Comparative Recovery (Full Width / Editorial Block) -->
+<div class="lg:col-span-12 bg-surface-container-low p-10 rounded-xl">
+<div class="flex flex-col md:flex-row gap-12 items-start">
+<div class="md:w-1/3">
+<span class="inter text-[0.75rem] font-bold uppercase tracking-widest text-outline mb-4 block">Historical Parallels</span>
+<h3 class="newsreader text-3xl font-medium tracking-tight mb-4">Comparative Recovery Analytics</h3>
+<p class="inter text-sm text-on-surface-variant leading-relaxed">
+                                    Synthetica’s archive identifies three athletes with identical meniscus tear signatures in their prime. 
+                                </p>
+</div>
+<div class="md:w-2/3 grid grid-cols-1 sm:grid-cols-3 gap-6">
+<div class="bg-surface p-6 rounded-lg shadow-sm">
+<span class="inter text-[0.65rem] font-bold uppercase tracking-widest text-primary mb-2 block">Case Alpha</span>
+<div class="newsreader text-xl font-bold mb-1">D. Rose</div>
+<div class="inter text-[0.7rem] font-bold uppercase text-outline">8 Weeks Recovery</div>
+<div class="mt-4 pt-4 border-t border-outline-variant/20 inter text-xs text-on-surface-variant">
+                                        Explosiveness decreased by 12.4% in first 20 games post-return.
+                                    </div>
+</div>
+<div class="bg-surface p-6 rounded-lg shadow-sm">
+<span class="inter text-[0.65rem] font-bold uppercase tracking-widest text-primary mb-2 block">Case Beta</span>
+<div class="newsreader text-xl font-bold mb-1">R. Westbrook</div>
+<div class="inter text-[0.7rem] font-bold uppercase text-outline">6 Weeks Recovery</div>
+<div class="mt-4 pt-4 border-t border-outline-variant/20 inter text-xs text-on-surface-variant">
+                                        Return to peak performance achieved within 45 days.
+                                    </div>
+</div>
+<div class="bg-surface p-6 rounded-lg shadow-sm">
+<span class="inter text-[0.65rem] font-bold uppercase tracking-widest text-primary mb-2 block">Case Gamma</span>
+<div class="newsreader text-xl font-bold mb-1">K. Leonard</div>
+<div class="inter text-[0.7rem] font-bold uppercase text-outline">Indefinite</div>
+<div class="mt-4 pt-4 border-t border-outline-variant/20 inter text-xs text-on-surface-variant">
+                                        Chronic inflammation pattern detected; workload management mandatory.
+                                    </div>
+</div>
+</div>
+</div>
+</div>
+</div>
+<!-- Final Synthesis Text -->
+<div class="max-w-4xl py-6 border-l-2 border-primary-container pl-8 italic">
+<p class="newsreader text-2xl text-on-surface-variant leading-relaxed">
+                        "The primary risk is not the absence itself, but the long-term degradation of the 76ers' salary cap efficiency if this injury triggers a permanent shift in his physical peak."
+                    </p>
+</div>
+</div>
+</div>
+<!-- Spacer for Scroll -->
+<div class="h-24"></div>
+</main>
+<!-- Interactive Chat Input Area (Fixed Bottom) -->
+<div class="fixed bottom-0 left-0 right-0 lg:left-64 bg-background/90 backdrop-blur-xl p-4 md:p-8">
+<div class="max-w-4xl mx-auto relative group">
+<input class="w-full bg-surface-container-low border-none rounded-xl py-6 pl-6 pr-32 inter text-on-surface placeholder:text-outline focus:ring-2 focus:ring-primary-container shadow-inner" placeholder="Ask a follow-up about 76ers cap space..." type="text"/>
+<div class="absolute right-4 top-1/2 -translate-y-1/2 flex items-center gap-3">
+<button class="p-2 text-outline hover:text-primary transition-colors">
+<span class="material-symbols-outlined">attach_file</span>
+</button>
+<button class="gradient-btn text-white px-6 py-2 rounded-lg inter font-bold text-sm shadow-lg hover:opacity-90 transition-opacity">
+                    Send
+                </button>
+</div>
+</div>
+<div class="flex justify-center gap-6 mt-4">
+<span class="inter text-[0.65rem] font-bold uppercase tracking-widest text-outline">Recent Queries:</span>
+<button class="inter text-[0.65rem] font-bold uppercase tracking-widest text-primary hover:underline">Tyrese Maxey Usage Stats</button>
+<button class="inter text-[0.65rem] font-bold uppercase tracking-widest text-primary hover:underline">Eastern Conference Standings</button>
+<button class="inter text-[0.65rem] font-bold uppercase tracking-widest text-primary hover:underline">Trade Scenarios</button>
+</div>
+</div>
+</body></html>
