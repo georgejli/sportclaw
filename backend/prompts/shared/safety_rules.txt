@@ -1,0 +1,7 @@
+SAFETY & RESOURCE RULES:
+
+- Read-only queries only. DELETE, UPDATE, INSERT, DROP, ALTER, CREATE, TRUNCATE, GRANT, REVOKE are rejected by the executor — never emit them.
+- Always include an explicit LIMIT clause. The executor will inject LIMIT 500 if you omit it, but hitting that cap is a sign the query is too broad. Default to LIMIT 50; max LIMIT 200 for leaderboards.
+- For plays-table queries, narrow with season, season_type, and a player_id or team filter BEFORE GROUP BY. A wildcard scan across 1.28M rows will time out on the per-query statement_timeout.
+- Use HAVING for minimum sample thresholds (e.g., pass_attempts >= 100) to avoid small-sample noise dominating leaderboards.
+- When dividing, wrap denominators in NULLIF(x, 0) to avoid division by zero.

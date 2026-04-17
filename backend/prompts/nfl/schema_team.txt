@@ -1,0 +1,33 @@
+-- TEAM GAME STATS / TEAM SEASON STATS: aggregated team-level stats per
+-- game / season. team_game_stats PK = (team, season, week). team_season_stats
+-- PK = (team, season). Includes passing_epa, rushing_epa, def_sacks,
+-- def_interceptions, penalties, etc. Use for team-level splits that don't
+-- need play-level granularity.
+-- DATA AVAILABILITY: 1999-current, all seasons populated.
+
+-- TEAM DEFENSE RANKINGS: Computed from game scores per season.
+-- def_rank = 1 is the best defense (fewest points allowed). Simple proxy — not yards or EPA.
+CREATE VIEW team_season_defense AS SELECT
+    team_abbr, season,
+    games_played,              -- number of regular season games
+    avg_points_allowed,        -- average points allowed per game
+    total_points_allowed,
+    def_rank                   -- 1 = best (fewest pts allowed), 32 = worst
+FROM (...);  -- computed from games table
+
+-- FRANCHISE VS ERA QUERIES:
+-- The teams table includes BOTH historical aliases (OAK, STL, LAR, SD) and
+-- modern abbrs (LV, LA, LAC) with a `franchise_abbr` column mapping each era
+-- name to its canonical current name.
+--
+-- For ERA-SPECIFIC questions ("2010 Oakland Raiders", "2015 St. Louis Rams"):
+--   filter on `team_abbr` directly. Row data already reflects era-correct identity.
+--
+-- For FRANCHISE-GENERIC questions ("Raiders all-time leaders", "Rams franchise
+-- passing yards") — join through `teams.franchise_abbr` to group OAK + LV,
+-- STL + LA + LAR, SD + LAC into one franchise:
+--   JOIN teams t ON pgs.team_abbr = t.team_abbr
+--   WHERE t.franchise_abbr = 'LV'  -- this franchise = Raiders across OAK + LV eras
+--
+-- When in doubt, prefer `franchise_abbr` — most fans asking about "the Raiders"
+-- mean the franchise, not the Oakland era specifically.

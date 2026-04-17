@@ -24,7 +24,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from backend.db import execute_query, get_connection
-from backend.query_engine import QueryEngine, QueryResult, _should_use_thinking
+from backend.query_engine import QueryEngine, QueryResult
 from backend.query_logger import QueryLogger
 
 
@@ -866,65 +866,13 @@ SUITES = {
 
 
 # ===========================================================================
-# Test Suite 5: Extended Thinking Router (offline — no LLM calls)
+# (Removed) Offline thinking-router suite
 # ===========================================================================
 #
-# These tests exercise _should_use_thinking directly without hitting the API.
-# They validate the heuristic classifier, which decides whether a given query
-# should enable extended thinking. Run via `python tests/test_harness.py
-# --suite thinking_router`. Does NOT need ANTHROPIC_API_KEY or a live DB.
-
-THINKING_ROUTER_CASES = [
-    # Expected-thinking cases — complex reasoning required
-    ("Compare Mahomes and Allen passing EPA 2024", True),
-    ("How does Josh Allen play without Diggs?", True),
-    ("Most consistent fantasy wide receiver on the Bills 2024", True),
-    ("How do QBs perform after ACL injuries?", True),
-    ("Who are the most injury prone wide receivers in the NFL right now?", True),
-    ("What is the trend of Lamar Jackson's rushing yards over the last 5 seasons?", True),
-    # Expected no-thinking cases — simple lookups
-    ("Josh Allen 2024 stats", False),
-    ("Mahomes career passing yards", False),
-    ("Top 10 rushing leaders 2024", False),
-    ("Hollywood Brown ankle injuries", False),
-]
-
-
-def run_thinking_router_suite(results: dict) -> None:
-    """Run the extended-thinking router suite. No API/DB needed."""
-    print(f"\n{'=' * 60}")
-    print(f"Suite: Extended Thinking Router")
-    print(f"{'=' * 60}")
-    for question, expected in THINKING_ROUTER_CASES:
-        actual = _should_use_thinking(question)
-        ok = actual == expected
-        label = "PASS" if ok else "FAIL"
-        print(
-            f"  [{label}] should_use_thinking({question!r}) = {actual} "
-            f"(expected {expected})"
-        )
-        if ok:
-            results["passed"] += 1
-        else:
-            results["failed"] += 1
-            results["details"].append({
-                "name": f"thinking_router: {question}",
-                "status": "FAIL",
-                "error": f"expected {expected}, got {actual}",
-            })
-    # Retry case
-    retry_actual = _should_use_thinking("Josh Allen 2024 stats", retry_after_error=True)
-    if retry_actual:
-        print("  [PASS] retry_after_error=True forces thinking on simple query")
-        results["passed"] += 1
-    else:
-        print("  [FAIL] retry_after_error=True should force thinking")
-        results["failed"] += 1
-        results["details"].append({
-            "name": "thinking_router: retry forces thinking",
-            "status": "FAIL",
-            "error": "retry_after_error=True should always return True",
-        })
+# The deterministic `_should_use_thinking` heuristic was replaced by the
+# Haiku-based `QueryRouter` in backend/router.py. Router behavior is now
+# validated end-to-end via the online suites (every engine.ask() call first
+# hits the router and the decision is logged alongside the query).
 
 
 # ===========================================================================
@@ -1184,7 +1132,7 @@ def main():
     parser = argparse.ArgumentParser(
         description="Sportclaw verification test harness",
     )
-    suite_choices = list(SUITES.keys()) + ["thinking_router"]
+    suite_choices = list(SUITES.keys())
     parser.add_argument(
         "--suite",
         choices=suite_choices,
@@ -1202,21 +1150,6 @@ def main():
         ),
     )
     args = parser.parse_args()
-
-    # The thinking_router suite is offline (no DB/API needed). Handle it
-    # separately so it can run without a TestHarness instance — useful for
-    # fast local iteration on the router heuristic.
-    if args.suite == "thinking_router":
-        results = {"passed": 0, "failed": 0, "errors": 0, "details": []}
-        run_thinking_router_suite(results)
-        total = results["passed"] + results["failed"] + results["errors"]
-        print(f"\n{'=' * 60}")
-        print(
-            f"Results: {results['passed']}/{total} passed, "
-            f"{results['failed']} failed, {results['errors']} errors"
-        )
-        print(f"{'=' * 60}")
-        sys.exit(0 if results["failed"] == 0 and results["errors"] == 0 else 1)
 
     harness = TestHarness()
     selected_tiers = _resolve_tiers(args.tier)
@@ -1238,8 +1171,6 @@ def main():
                     continue
                 suite_label = f"{suite_label} — tiers: {sorted(selected_tiers)}"
             harness.run_suite(suite_label, suite_tests)
-        # Also run the offline router suite
-        run_thinking_router_suite(harness.results)
 
     success = harness.print_summary()
     sys.exit(0 if success else 1)

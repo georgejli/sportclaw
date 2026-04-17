@@ -1,5 +1,6 @@
 """FastAPI backend for the NFL analytics query engine."""
 
+import dataclasses
 import json
 import time
 from collections import defaultdict
@@ -62,7 +63,9 @@ class QueryResponse(BaseModel):
     thinking: str | None = None      # Internal reasoning (expandable in UI)
     analysis: str | None = None      # User-visible prose
     clarification: str | None = None  # Follow-up question if ambiguous
+    clarification_options: list[str] = []  # Candidate answers as clickable chips
     limitation: str | None = None    # Data limitation explanation
+    limitation_alternative: str | None = None  # What we CAN offer instead
 
     # Visualization layer (list of chart descriptors from LLM)
     charts: list[dict] = []
@@ -70,6 +73,10 @@ class QueryResponse(BaseModel):
     # Phase 1 rebuild: block-based editorial content model
     tier: str | None = None  # "lookup" | "analytical" | "editorial"
     blocks: list[dict] = []
+    explorations: list[dict] = []  # Follow-up question suggestions
+
+    # Router decision (Haiku classifier output) — surfaced for debugging + UI badges
+    route: dict | None = None
 
     warning: str | None = None
     error: str | None = None
@@ -136,10 +143,14 @@ async def query(req: QueryRequest):
         thinking=result.thinking,
         analysis=result.analysis,
         clarification=result.clarification,
+        clarification_options=result.clarification_options,
         limitation=result.limitation,
+        limitation_alternative=result.limitation_alternative,
         charts=result.charts,
         tier=result.tier,
         blocks=result.blocks,
+        explorations=result.explorations,
+        route=dataclasses.asdict(result.route) if result.route is not None else None,
         warning=result.warning,
         error=result.error,
     )

@@ -1,0 +1,86 @@
+EXAMPLE: Multi-team, multi-season offensive efficiency trend
+Question: "Analyze offensive efficiency trends for the top 5 teams in 2024"
+
+WITH team_season_epa AS (
+    SELECT
+        posteam AS team,
+        season,
+        COUNT(*) AS plays,
+        ROUND(AVG(epa)::numeric, 3) AS epa_per_play,
+        ROUND(AVG(CASE WHEN pass_attempt = 1 THEN epa END)::numeric, 3) AS pass_epa_per_play,
+        ROUND(AVG(CASE WHEN rush_attempt = 1 THEN epa END)::numeric, 3) AS rush_epa_per_play,
+        ROUND(AVG(success)::numeric, 3) AS success_rate
+    FROM plays
+    WHERE season BETWEEN 2022 AND 2024
+        AND season_type = 'REG'
+        AND (pass_attempt = 1 OR rush_attempt = 1)
+    GROUP BY posteam, season
+),
+top_2024 AS (
+    SELECT team
+    FROM team_season_epa
+    WHERE season = 2024
+    ORDER BY epa_per_play DESC
+    LIMIT 5
+)
+SELECT tse.team, tse.season, tse.plays,
+    tse.epa_per_play, tse.pass_epa_per_play, tse.rush_epa_per_play, tse.success_rate
+FROM team_season_epa tse
+JOIN top_2024 t ON tse.team = t.team
+ORDER BY tse.team, tse.season
+LIMIT 50;
+
+---
+
+EXAMPLE: Franchise-generic all-time leaders across relocation eras
+Question: "Raiders franchise all-time passing yards leaders"
+
+SELECT pgs.player_name,
+    SUM(pgs.passing_yards) AS total_passing_yards,
+    COUNT(DISTINCT pgs.season) AS seasons,
+    MIN(pgs.season) AS first_season,
+    MAX(pgs.season) AS last_season
+FROM player_game_stats_full pgs
+JOIN teams t ON pgs.team_abbr = t.team_abbr
+WHERE t.franchise_abbr = 'LV'   -- groups OAK + LV eras
+    AND pgs.player_position = 'QB'
+    AND pgs.season_type = 'REG'
+    AND pgs.passing_yards IS NOT NULL
+GROUP BY pgs.player_name
+HAVING SUM(pgs.passing_yards) > 1000
+ORDER BY total_passing_yards DESC
+LIMIT 20;
+
+---
+
+EXAMPLE: League-wide season-by-season synthesis (many rows, clean aggregation)
+Question: "Breakdown of QB efficiency by season since 2015"
+
+WITH qb_season AS (
+    SELECT
+        season,
+        passer_player_id,
+        passer_player_name,
+        COUNT(*) AS dropbacks,
+        SUM(pass_attempt::int) AS attempts,
+        SUM(complete_pass::int) AS completions,
+        SUM(yards_gained * pass_attempt::int) AS pass_yards,
+        AVG(epa) AS epa_per_dropback,
+        AVG(cpoe) AS avg_cpoe
+    FROM plays
+    WHERE season >= 2015
+        AND season_type = 'REG'
+        AND qb_dropback = 1
+        AND passer_player_id IS NOT NULL
+    GROUP BY season, passer_player_id, passer_player_name
+    HAVING COUNT(*) >= 300
+)
+SELECT season,
+    COUNT(*) AS qualifying_qbs,
+    ROUND(AVG(epa_per_dropback)::numeric, 3) AS mean_epa,
+    ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY epa_per_dropback)::numeric, 3) AS median_epa,
+    ROUND(PERCENTILE_CONT(0.75) WITHIN GROUP (ORDER BY epa_per_dropback)::numeric, 3) AS p75_epa,
+    ROUND(AVG(avg_cpoe)::numeric, 2) AS mean_cpoe
+FROM qb_season
+GROUP BY season
+ORDER BY season;

@@ -1,0 +1,194 @@
+EXAMPLE: QB with vs without a specific WR (snap_counts-based split)
+Question: "How does Josh Allen play without Stefon Diggs?"
+
+-- Use snap_counts to find games where Diggs did not play (offense_snaps = 0 or missing).
+-- snap_counts only available for 2012-2024.
+WITH diggs_status AS (
+    SELECT g.id AS game_id, g.season,
+        COALESCE(sc.offense_snaps, 0) > 0 AS diggs_played
+    FROM games g
+    LEFT JOIN snap_counts sc ON sc.game_id = g.id
+        AND sc.player_id = (SELECT id FROM players WHERE full_name = 'Stefon Diggs')
+    WHERE g.season BETWEEN 2020 AND 2023
+        AND g.season_type = 'REG'
+        AND (g.home_team_abbr = 'BUF' OR g.away_team_abbr = 'BUF')
+)
+SELECT
+    CASE WHEN ds.diggs_played THEN 'With Diggs' ELSE 'Without Diggs' END AS split,
+    COUNT(*) AS games,
+    ROUND(AVG(pgs.passing_yards), 1) AS avg_pass_yds,
+    SUM(pgs.passing_touchdowns) AS pass_tds,
+    SUM(pgs.interceptions) AS ints,
+    ROUND(SUM(pgs.completions)::numeric / NULLIF(SUM(pgs.pass_attempts), 0) * 100, 1) AS comp_pct,
+    SUM(CASE WHEN pgs.team_won THEN 1 ELSE 0 END) AS wins
+FROM player_game_stats_full pgs
+JOIN diggs_status ds ON pgs.game_id = ds.game_id
+WHERE pgs.player_name ILIKE '%josh allen%' AND pgs.player_position = 'QB'
+GROUP BY ds.diggs_played
+LIMIT 50;
+
+---
+
+EXAMPLE: Divisional-rival splits (join teams twice to match division)
+Question: "How does Josh Allen play against divisional rivals?"
+
+SELECT player_name,
+    COUNT(*) AS games,
+    SUM(CASE WHEN team_won THEN 1 ELSE 0 END) AS wins,
+    ROUND(AVG(passing_yards), 1) AS avg_pass_yds,
+    SUM(passing_touchdowns) AS pass_tds, SUM(interceptions) AS ints,
+    ROUND(AVG(rushing_yards), 1) AS avg_rush_yds,
+    SUM(rushing_touchdowns) AS rush_tds,
+    ROUND(SUM(completions)::numeric / NULLIF(SUM(pass_attempts), 0) * 100, 1) AS comp_pct
+FROM player_game_stats_full pgs
+JOIN teams t1 ON pgs.team_abbr = t1.team_abbr
+JOIN teams t2 ON pgs.opponent_team_abbr = t2.team_abbr
+WHERE pgs.player_name ILIKE '%josh allen%' AND pgs.player_position = 'QB'
+    AND t1.team_division = t2.team_division
+    AND pgs.season_type = 'REG'
+GROUP BY player_name
+LIMIT 50;
+
+---
+
+EXAMPLE: vs top-N defenses (use team_season_defense view for points-allowed ranks)
+Question: "How does Josh Allen play against top 15 defenses?"
+
+SELECT pgs.player_name,
+    COUNT(*) AS games,
+    SUM(CASE WHEN team_won THEN 1 ELSE 0 END) AS wins,
+    ROUND(AVG(pgs.passing_yards), 1) AS avg_pass_yds,
+    SUM(pgs.passing_touchdowns) AS pass_tds,
+    SUM(pgs.interceptions) AS ints,
+    ROUND(AVG(pgs.rushing_yards), 1) AS avg_rush_yds,
+    SUM(pgs.rushing_touchdowns) AS rush_tds,
+    ROUND(SUM(pgs.completions)::numeric / NULLIF(SUM(pgs.pass_attempts), 0) * 100, 1) AS comp_pct
+FROM player_game_stats_full pgs
+JOIN team_season_defense tsd
+    ON pgs.opponent_team_abbr = tsd.team_abbr AND pgs.season = tsd.season
+WHERE pgs.player_name ILIKE '%josh allen%' AND pgs.player_position = 'QB'
+    AND tsd.def_rank <= 15
+    AND pgs.season_type = 'REG'
+GROUP BY pgs.player_name
+LIMIT 50;
+
+---
+
+EXAMPLE: Injury-prone, two-tier with position-relative p75 benchmark
+Question: "Who are the most injury prone players in the NFL?"
+
+-- Two-tier response: Tier 1 = all players by raw games missed, Tier 2 = high-performing players by games missed.
+-- Combined into a single UNION ALL query with a "tier" label column.
+-- Counts every season a player appeared in (no game minimum — captures early-season injuries).
+-- 2+ seasons required. Skill positions only (QB/RB/WR/TE).
+-- For Tier 2, "high-performing" = weighted career per-game PPR in top 25% of position.
+-- Each stat is COALESCE'd to 0 individually so the fallback works for all positions (e.g. TEs have NULL passing_yards).
+WITH games_per_season AS (
+    SELECT season, CASE WHEN season >= 2021 THEN 17 ELSE 16 END AS total_games
+    FROM generate_series(2020, 2025) AS season
+),
+player_game_fpts AS (
+    SELECT player_id, player_name, player_position, season, game_id,
+        COALESCE(fantasy_points_ppr,
+            COALESCE(passing_yards, 0) * 0.04 + COALESCE(passing_touchdowns, 0) * 4 - COALESCE(interceptions, 0)
+            + COALESCE(rushing_yards, 0) * 0.1 + COALESCE(rushing_touchdowns, 0) * 6
+            + COALESCE(receptions, 0) * 1.0 + COALESCE(receiving_yards, 0) * 0.1 + COALESCE(receiving_touchdowns, 0) * 6
+            - COALESCE(rushing_fumbles_lost, 0) * 2 - COALESCE(receiving_fumbles_lost, 0) * 2
+        ) AS fpts_ppr
+    FROM player_game_stats_full
+    WHERE season_type = 'REG' AND player_position IN ('QB', 'RB', 'WR', 'TE')
+),
+player_seasons AS (
+    SELECT player_id, player_name, player_position, season,
+        COUNT(DISTINCT game_id) AS games_played,
+        ROUND(AVG(fpts_ppr), 1) AS avg_fpts
+    FROM player_game_fpts
+    GROUP BY player_id, player_name, player_position, season
+),
+pos_season_p75 AS (
+    SELECT player_position, season,
+        PERCENTILE_CONT(0.75) WITHIN GROUP (ORDER BY avg_fpts) AS p75_fpts
+    FROM player_seasons
+    WHERE games_played >= 8
+    GROUP BY player_position, season
+),
+high_performers AS (
+    SELECT ps.player_id
+    FROM player_seasons ps
+    JOIN pos_season_p75 psa ON ps.player_position = psa.player_position AND ps.season = psa.season
+    GROUP BY ps.player_id
+    HAVING SUM(ps.avg_fpts * ps.games_played) / NULLIF(SUM(ps.games_played), 0) > AVG(psa.p75_fpts)
+),
+player_missed AS (
+    SELECT ps.player_id, ps.player_name, ps.player_position, ps.season,
+        ps.games_played, ps.avg_fpts,
+        gps.total_games - ps.games_played AS games_missed
+    FROM player_seasons ps
+    JOIN games_per_season gps ON ps.season = gps.season
+),
+tier1 AS (
+    SELECT player_name, player_position,
+        COUNT(DISTINCT season) AS seasons,
+        SUM(games_played) AS total_played,
+        SUM(games_missed) AS total_missed,
+        ROUND(AVG(games_missed), 1) AS avg_missed_per_season,
+        ROUND(SUM(games_missed)::numeric / SUM(games_played + games_missed) * 100, 1) AS pct_missed,
+        NULL::numeric AS avg_ppg_when_playing
+    FROM player_missed
+    GROUP BY player_id, player_name, player_position
+    HAVING COUNT(DISTINCT season) >= 2
+    ORDER BY total_missed DESC
+    LIMIT 20
+),
+tier2 AS (
+    SELECT player_name, player_position,
+        COUNT(DISTINCT season) AS seasons,
+        SUM(games_played) AS total_played,
+        SUM(games_missed) AS total_missed,
+        ROUND(AVG(games_missed), 1) AS avg_missed_per_season,
+        ROUND(SUM(games_missed)::numeric / SUM(games_played + games_missed) * 100, 1) AS pct_missed,
+        ROUND(AVG(avg_fpts), 1) AS avg_ppg_when_playing
+    FROM player_missed
+    WHERE player_id IN (SELECT player_id FROM high_performers)
+    GROUP BY player_id, player_name, player_position
+    HAVING COUNT(DISTINCT season) >= 2 AND SUM(games_missed) >= 3
+    ORDER BY total_missed DESC
+    LIMIT 20
+)
+(SELECT 'All Players' AS tier, * FROM tier1)
+UNION ALL
+(SELECT 'High Performers' AS tier, * FROM tier2)
+LIMIT 40;
+
+---
+
+EXAMPLE: Single-player injury/games-played audit
+Question: "Is Khalil Shakir injury prone?"
+
+-- Two approaches combined: (1) games missed per season from player_game_stats,
+-- (2) injury report history from injuries table.
+-- Games missed = total team games that season - games player appeared in player_game_stats.
+-- NFL regular season: 17 games (2021+), 16 games (2020).
+WITH games_per_season AS (
+    SELECT season, CASE WHEN season >= 2021 THEN 17 ELSE 16 END AS total_games
+    FROM generate_series(2020, 2025) AS season
+),
+player_games AS (
+    SELECT season, COUNT(DISTINCT game_id) AS games_played
+    FROM player_game_stats_full
+    WHERE player_name ILIKE '%khalil shakir%' AND season_type = 'REG'
+    GROUP BY season
+),
+player_injuries AS (
+    SELECT i.season, i.week, i.report_status, i.injury_type
+    FROM injuries i
+    JOIN players p ON i.player_id = p.id
+    WHERE p.full_name ILIKE '%khalil shakir%' AND i.report_status IN ('Out', 'Questionable', 'Doubtful')
+)
+SELECT pg.season, pg.games_played, gps.total_games - pg.games_played AS games_missed,
+    (SELECT COUNT(*) FROM player_injuries pi WHERE pi.season = pg.season AND pi.report_status = 'Out') AS weeks_ruled_out,
+    (SELECT STRING_AGG(DISTINCT pi.injury_type, ', ') FROM player_injuries pi WHERE pi.season = pg.season) AS injury_types
+FROM player_games pg
+JOIN games_per_season gps ON pg.season = gps.season
+ORDER BY pg.season
+LIMIT 50;

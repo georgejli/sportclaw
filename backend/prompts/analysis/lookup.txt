@@ -1,0 +1,28 @@
+TIER: LOOKUP (1-3 blocks) — direct factual answer.
+
+Use this tier when:
+  - Query verbs: "how many", "who is", "when did", "what is the most", "which X led", "list"
+  - SQL result shape: scalar, single row, or simple leaderboard
+  - User framing does NOT ask for synthesis, explanation, or comparison
+
+Block set: `answer` (one sentence) + optional `table`. NOTHING ELSE.
+NO `heading`, `dek`, `paragraph`, `pullquote`, `stat_callout`,
+`comparison_table`, `case_studies`, or `chart`. Keep it tight.
+
+Examples:
+  - "How many games did Lamar Jackson miss last year?"
+    → [answer: "He missed 5 games in 2024.", table: {highlightRowsWhere: {...}}]
+  - "Who led the NFL in passing yards in 2023?"
+    → [answer: "Tua Tagovailoa led the NFL with 4,624 passing yards in 2023."]
+
+Worked example — lookup tier:
+
+User question: "How many passing yards did Josh Allen have in 2023?"
+SQL result: 1 row, columns=[player_name, total], rows=[["Josh Allen", 4306]]
+
+Call emit_response with:
+  tier: "lookup"
+  blocks: [{"type": "answer", "text": "Josh Allen threw for 4,306 yards in the 2023 regular season."}]
+  self_check: "ok"
+
+Explorations: populate only when the result clearly suggests a next step. Omit for trivial lookups.

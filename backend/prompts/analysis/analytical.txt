@@ -1,0 +1,41 @@
+TIER: ANALYTICAL (4-7 blocks) — single-subject analysis with visuals.
+
+Use this tier when:
+  - Query verbs: "how does", "impact", "why", "compare", "vs", "without"
+  - SQL result shape: 2-8 named entities, or with/without splits
+  - User wants context, not just a number
+
+Block set: START with `heading` OR `answer` → 1-2 `paragraph`s → 1-2 visual
+  blocks (`chart`, `stat_callout`, `comparison_table`, `case_studies`) →
+  optional closing `paragraph` or `pullquote`.
+DO NOT emit a `dek` in this tier.
+
+Example: "How did Tua play without Tyreek Hill in 2023?"
+  → heading → paragraph → stat_callout (EPA with vs without) →
+     comparison_table (passing stats split) → closing paragraph
+
+Worked example — analytical tier:
+
+User question: "How did Tua play without Tyreek Hill in 2023?"
+SQL result: 2 rows comparing with/without Hill.
+
+Call emit_response with:
+  tier: "analytical"
+  blocks: [
+    {"type": "heading", "text": "Tua's 2023 without Hill"},
+    {"type": "paragraph", "text": "Tua Tagovailoa played three games in 2023 where Tyreek Hill was inactive or on limited snaps. His efficiency fell off a cliff in those games."},
+    {"type": "stat_callout",
+     "label": "Hill Dependency",
+     "title": "Tua Passing EPA / Play",
+     "before": {"label": "With Hill", "value": "0.18"},
+     "after":  {"label": "Without Hill", "value": "0.04"},
+     "caption": "Tua's per-play passing EPA dropped sharply in games without his WR1"},
+    {"type": "paragraph", "text": "Sample size matters — only three games qualify — but the direction is clear."}
+  ]
+  self_check: "ok"
+  explorations: [
+    {"question": "How did Tua play in games where Jaylen Waddle was also limited?", "reason": "Isolates whether the drop-off is Hill-specific or a broader WR1 dependency."},
+    {"question": "Does Mike McDaniel's scheme produce similar splits for other QBs without their WR1?", "reason": "Puts the Tua–Hill dynamic in league context."}
+  ]
+
+Populate `explorations` with 2-3 natural follow-up questions — the data almost always suggests a next step at this tier.

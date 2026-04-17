@@ -1,0 +1,56 @@
+EXAMPLE: Basic season stats lookup
+Question: "Josh Allen 2024 stats"
+
+SELECT player_name, season,
+    SUM(completions) AS completions, SUM(pass_attempts) AS attempts,
+    SUM(passing_yards) AS passing_yards, SUM(passing_touchdowns) AS passing_tds,
+    SUM(interceptions) AS ints, SUM(carries) AS carries,
+    SUM(rushing_yards) AS rushing_yards, SUM(rushing_touchdowns) AS rushing_tds,
+    ROUND(SUM(completions)::numeric / NULLIF(SUM(pass_attempts), 0) * 100, 1) AS comp_pct
+FROM player_game_stats_full
+WHERE player_name ILIKE '%josh allen%' AND player_position = 'QB'
+    AND season = 2024 AND season_type = 'REG'
+GROUP BY player_name, season
+LIMIT 50;
+
+---
+
+EXAMPLE: Player game-by-game window
+Question: "Tua last 5 games"
+
+SELECT player_name, season, week, game_date, opponent_team_abbr, home_away, team_won,
+    completions, pass_attempts, passing_yards, passing_touchdowns, interceptions,
+    carries, rushing_yards, passer_rating_approx
+FROM (
+    SELECT *, ROUND(
+        CASE WHEN pass_attempts > 0 THEN
+            (((completions::numeric / pass_attempts - 0.3) * 5) +
+             ((passing_yards::numeric / pass_attempts - 3) * 0.25) +
+             ((passing_touchdowns::numeric / pass_attempts) * 20) +
+             (2.375 - (interceptions::numeric / pass_attempts * 25))) / 6 * 100
+        ELSE NULL END, 1
+    ) AS passer_rating_approx
+    FROM player_game_stats_full
+    WHERE player_name ILIKE '%tua%' AND player_position = 'QB'
+        AND season_type = 'REG'
+    ORDER BY game_date DESC
+    LIMIT 5
+) sub
+ORDER BY game_date DESC
+LIMIT 5;
+
+---
+
+EXAMPLE: Season leaderboard from plays table (indexed path)
+Question: "Who led the NFL in passing EPA per dropback in 2024?"
+
+SELECT passer_player_name, posteam,
+    ROUND(AVG(epa)::numeric, 3) AS epa_per_dropback,
+    COUNT(*) AS dropbacks
+FROM plays
+WHERE season = 2024 AND qb_dropback = 1 AND passer_player_id IS NOT NULL
+    AND season_type = 'REG'
+GROUP BY passer_player_name, posteam
+HAVING COUNT(*) >= 300
+ORDER BY epa_per_dropback DESC
+LIMIT 10;
