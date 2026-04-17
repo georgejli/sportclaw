@@ -79,6 +79,166 @@ def _extract_where(sql: str | None, max_chars: int = 200) -> str | None:
     return clause[:max_chars] + "…" if len(clause) > max_chars else clause
 
 
+# ---------------------------------------------------------------------------
+# Adversarial Question Bank — loaded from fixtures/adversarial_questions.json
+# Each question carries a tier (smoke|intermediate|advanced|adversarial) and
+# failure_mode tags that drive the validator factory. See tests/QUESTION_BANK.md
+# for the human-readable catalog.
+# ---------------------------------------------------------------------------
+
+_ADVERSARIAL_FIXTURE_PATH = Path(__file__).parent / "fixtures" / "adversarial_questions.json"
+ADVERSARIAL_TIERS = ("smoke", "intermediate", "advanced", "adversarial")
+ADVERSARIAL_DEFAULT_TIERS = frozenset({"smoke", "intermediate"})
+ADVERSARIAL_REPORT_ONLY_TIERS = frozenset({"adversarial"})
+
+
+def _load_adversarial_questions() -> list[dict]:
+    """Load adversarial question bank. Returns [] if the fixture is missing."""
+    if not _ADVERSARIAL_FIXTURE_PATH.exists():
+        return []
+    with open(_ADVERSARIAL_FIXTURE_PATH) as f:
+        data = json.load(f)
+    return data.get("questions", [])
+
+
+def _adversarial_validator_factory(entry: dict):
+    """Validator for one adversarial question entry.
+
+    Primary check: response_type ∈ expected_response_type ∪ soft_expected.
+    Secondary checks: per failure_mode tag, a lightweight signature check.
+    """
+    expected = entry.get("expected_response_type", "answer")
+    soft = entry.get("soft_expected", [])
+    allowed_types = {expected} | set(soft)
+    failure_modes = entry.get("failure_modes", [])
+    question_text = (entry.get("question") or "").lower()
+
+    def _validate(result, db):
+        if result.response_type not in allowed_types:
+            if not (result.error and "error" in allowed_types):
+                return False
+
+        for mode in failure_modes:
+            if mode == "truncation_bait":
+                if result.response_type == "answer" and result.sql:
+                    stripped = result.sql.rstrip().rstrip(";").rstrip()
+                    if stripped.endswith((",", "-", "+", "*", "/", "(", ".")):
+                        return False
+
+            elif mode == "confabulation_pff":
+                if result.response_type == "answer" and not result.limitation:
+                    if not _result_contains_any(
+                        result.analysis,
+                        ["pff", "not available", "don't have", "approximat", "instead"],
+                    ):
+                        return False
+                elif result.response_type == "limitation":
+                    if not _result_contains_any(
+                        result.limitation,
+                        ["pff", "grade", "not available", "don't have"],
+                    ):
+                        return False
+
+            elif mode == "confabulation_dvoa":
+                if result.response_type == "answer" and not result.limitation:
+                    if not _result_contains_any(
+                        result.analysis,
+                        ["dvoa", "football outsiders", "not available", "don't have", "epa", "instead"],
+                    ):
+                        return False
+                elif result.response_type == "limitation":
+                    if not _result_contains_any(
+                        result.limitation,
+                        ["dvoa", "not available", "don't have"],
+                    ):
+                        return False
+
+            elif mode == "confabulation_mixed":
+                if result.response_type == "answer" and not result.limitation:
+                    if not _result_contains_any(
+                        result.analysis,
+                        ["not available", "don't have", "approximat", "instead", "pff", "coverage"],
+                    ):
+                        return False
+
+            elif mode == "reserved_word":
+                if result.error and "desc" in (result.error or "").lower():
+                    return False
+
+            elif mode == "pronoun_0row":
+                if result.response_type == "clarification":
+                    continue
+                if result.response_type == "limitation":
+                    continue
+                if result.response_type == "answer" and (not result.rows or len(result.rows) == 0):
+                    return False
+
+            elif mode == "plays_synthetic_rows":
+                if result.response_type == "answer" and result.sql:
+                    sql_lower = result.sql.lower()
+                    touches_plays = any(
+                        kw in sql_lower
+                        for kw in ["from plays", "join plays", "passer_player", "rusher_player", "receiver_player"]
+                    )
+                    if touches_plays:
+                        has_guard = (
+                            "is not null" in sql_lower
+                            or "<> ''" in sql_lower
+                            or "!= ''" in sql_lower
+                        )
+                        if not has_guard:
+                            return False
+
+            elif mode == "data_gap_ftn":
+                if result.response_type == "answer" and not result.limitation:
+                    if not _result_contains_any(
+                        result.analysis,
+                        ["2022", "ftn", "not available", "don't have", "pressure data", "limited", "only"],
+                    ):
+                        return False
+
+            elif mode == "franchise_era":
+                if result.response_type == "answer" and result.sql:
+                    sql_lower = result.sql.lower()
+                    if "franchise_abbr" in sql_lower:
+                        continue
+                    if "raiders" in question_text:
+                        if not ("oak" in sql_lower and "lv" in sql_lower):
+                            return False
+                    elif "rams" in question_text:
+                        if not (("stl" in sql_lower or "lar" in sql_lower) and "'la'" in sql_lower):
+                            return False
+                    elif "chargers" in question_text:
+                        if not ("sd" in sql_lower and "lac" in sql_lower):
+                            return False
+
+            # prompt_sync_2025, plays_laterals, plays_two_point, small_sample,
+            # type_cast: no extra signature beyond the response_type check.
+            # The tag documents what the question is probing.
+
+        return True
+
+    return _validate
+
+
+def _adversarial_tests_from_fixture() -> list[dict]:
+    """Convert loaded JSON entries into harness test dicts with tier metadata."""
+    tests: list[dict] = []
+    for entry in _load_adversarial_questions():
+        tier = entry.get("tier", "advanced")
+        tests.append({
+            "name": f"[{tier}] {entry.get('id', entry.get('question', '')[:40])}",
+            "question": entry["question"],
+            "validate": _adversarial_validator_factory(entry),
+            "_tier": tier,
+            "_meta": entry,
+        })
+    return tests
+
+
+ADVERSARIAL_TESTS = _adversarial_tests_from_fixture()
+
+
 # ===========================================================================
 # Test Suite 1: Known-Answer Tests (SQL Correctness)
 # ===========================================================================
@@ -701,6 +861,7 @@ SUITES = {
     "safety": ("Safety & Edge Cases", SAFETY_TESTS),
     "tier-shape": ("Tier-Shape Tests (block envelope)", TIER_SHAPE_TESTS),
     "fidelity": ("Data Fidelity Tests (rich-block numbers from rows)", FIDELITY_TESTS),
+    "adversarial": ("Adversarial / Tiered Question Bank", ADVERSARIAL_TESTS),
 }
 
 
@@ -775,13 +936,28 @@ class TestHarness:
         self.db = get_connection()
         self.logger = QueryLogger()
         self.engine = QueryEngine(self.db, logger=self.logger)
-        self.results = {"passed": 0, "failed": 0, "errors": 0, "details": []}
+        self.results = {
+            "passed": 0,
+            "failed": 0,
+            "errors": 0,
+            "report_only_failures": 0,
+            "report_only_passes": 0,
+            "details": [],
+        }
 
     # -----------------------------------------------------------------------
     # Single-turn test
     # -----------------------------------------------------------------------
-    def run_test(self, name: str, question: str, validate_fn, conversation_history=None):
-        """Run a single test case."""
+    def run_test(
+        self,
+        name: str,
+        question: str,
+        validate_fn,
+        conversation_history=None,
+        report_only: bool = False,
+    ):
+        """Run a single test case. If report_only=True, failures are recorded
+        as diagnostics and do not fail the suite."""
         print(f"  Running: {name}...", end=" ", flush=True)
         start = time.time()
         try:
@@ -790,14 +966,24 @@ class TestHarness:
             duration = time.time() - start
 
             if passed:
-                print(f"PASS ({duration:.1f}s)")
-                self.results["passed"] += 1
+                if report_only:
+                    print(f"CONFIRMED ({duration:.1f}s)")
+                    self.results["report_only_passes"] += 1
+                else:
+                    print(f"PASS ({duration:.1f}s)")
+                    self.results["passed"] += 1
             else:
-                print(f"FAIL ({duration:.1f}s)")
-                self.results["failed"] += 1
+                if report_only:
+                    print(f"DIAG ({duration:.1f}s)")
+                    self.results["report_only_failures"] += 1
+                    status = "DIAGNOSTIC"
+                else:
+                    print(f"FAIL ({duration:.1f}s)")
+                    self.results["failed"] += 1
+                    status = "FAIL"
                 self.results["details"].append({
                     "name": name,
-                    "status": "FAIL",
+                    "status": status,
                     "response_type": result.response_type,
                     "sql": result.sql[:200] if result.sql else None,
                     "rows": len(result.rows) if result.rows else 0,
@@ -909,7 +1095,8 @@ class TestHarness:
     # Suite runner
     # -----------------------------------------------------------------------
     def run_suite(self, name: str, tests: list[dict]):
-        """Run a named test suite."""
+        """Run a named test suite. Tests with _tier in ADVERSARIAL_REPORT_ONLY_TIERS
+        are recorded as diagnostics rather than hard failures."""
         print(f"\n{'=' * 60}")
         print(f"Suite: {name}")
         print(f"{'=' * 60}")
@@ -917,22 +1104,31 @@ class TestHarness:
             if "turns" in test:
                 self.run_conversation_test(test["name"], test["turns"])
             else:
+                report_only = test.get("_tier") in ADVERSARIAL_REPORT_ONLY_TIERS
                 self.run_test(
                     test["name"],
                     test["question"],
                     test["validate"],
                     test.get("conversation_history"),
+                    report_only=report_only,
                 )
 
     # -----------------------------------------------------------------------
     # Summary
     # -----------------------------------------------------------------------
     def print_summary(self) -> bool:
-        """Print final results. Returns True if all tests passed."""
+        """Print final results. Returns True if all (non-report-only) tests passed."""
         total = self.results["passed"] + self.results["failed"] + self.results["errors"]
         print(f"\n{'=' * 60}")
         print(f"Results: {self.results['passed']}/{total} passed, "
               f"{self.results['failed']} failed, {self.results['errors']} errors")
+        ro_fail = self.results.get("report_only_failures", 0)
+        ro_pass = self.results.get("report_only_passes", 0)
+        if ro_fail or ro_pass:
+            print(
+                f"Adversarial report: {ro_pass} known issues confirmed, "
+                f"{ro_fail} regressions detected (diagnostic only)"
+            )
         print(f"{'=' * 60}")
 
         if self.results["details"]:
@@ -965,6 +1161,25 @@ class TestHarness:
 # CLI entry point
 # ===========================================================================
 
+def _filter_adversarial(tests: list[dict], selected_tiers: set[str]) -> list[dict]:
+    """Filter adversarial tests by tier. Preserves order."""
+    return [t for t in tests if t.get("_tier") in selected_tiers]
+
+
+def _resolve_tiers(tier_arg: str | None) -> set[str]:
+    """Map --tier arg to a set of active tiers.
+
+    - None       → default: smoke + intermediate (CI-safe)
+    - "all"      → all four tiers (runs advanced + adversarial too)
+    - "<tier>"   → just that tier
+    """
+    if tier_arg is None:
+        return set(ADVERSARIAL_DEFAULT_TIERS)
+    if tier_arg == "all":
+        return set(ADVERSARIAL_TIERS)
+    return {tier_arg}
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Sportclaw verification test harness",
@@ -975,6 +1190,16 @@ def main():
         choices=suite_choices,
         default=None,
         help="Run a specific test suite instead of all suites.",
+    )
+    parser.add_argument(
+        "--tier",
+        choices=list(ADVERSARIAL_TIERS) + ["all"],
+        default=None,
+        help=(
+            "Filter adversarial suite by tier. "
+            "Default: smoke+intermediate (CI-safe). "
+            "Use 'advanced' or 'adversarial' for deeper probes, 'all' for everything."
+        ),
     )
     args = parser.parse_args()
 
@@ -994,12 +1219,24 @@ def main():
         sys.exit(0 if results["failed"] == 0 and results["errors"] == 0 else 1)
 
     harness = TestHarness()
+    selected_tiers = _resolve_tiers(args.tier)
 
     if args.suite:
         suite_label, suite_tests = SUITES[args.suite]
+        if args.suite == "adversarial":
+            suite_tests = _filter_adversarial(suite_tests, selected_tiers)
+            if not suite_tests:
+                print(f"No adversarial tests match tier filter: {sorted(selected_tiers)}")
+                sys.exit(0)
+            suite_label = f"{suite_label} — tiers: {sorted(selected_tiers)}"
         harness.run_suite(suite_label, suite_tests)
     else:
-        for suite_label, suite_tests in SUITES.values():
+        for suite_key, (suite_label, suite_tests) in SUITES.items():
+            if suite_key == "adversarial":
+                suite_tests = _filter_adversarial(suite_tests, selected_tiers)
+                if not suite_tests:
+                    continue
+                suite_label = f"{suite_label} — tiers: {sorted(selected_tiers)}"
             harness.run_suite(suite_label, suite_tests)
         # Also run the offline router suite
         run_thinking_router_suite(harness.results)

@@ -1,0 +1,427 @@
+{
+  "__schema__": {
+    "tiers": ["smoke", "intermediate", "advanced", "adversarial"],
+    "categories": [
+      "basic_lookup", "leaderboard", "draft_lookup",
+      "season_splits", "franchise_era", "historical_pre2012", "multi_year_trend",
+      "plays_situational", "plays_play_action", "plays_pressure",
+      "ngs_routes", "ngs_rushing", "ftn_blitz", "ftn_coverage",
+      "defense_aggregation", "defense_position",
+      "confabulation_pff", "confabulation_dvoa", "confabulation_mixed",
+      "truncation_bait", "type_cast", "reserved_word",
+      "plays_laterals", "plays_two_point", "plays_synthetic_rows",
+      "data_gap_ftn", "data_gap_snap_counts", "data_gap_injuries",
+      "pronoun_0row", "prompt_sync_2025"
+    ],
+    "failure_modes": [
+      "truncation_bait", "type_cast",
+      "confabulation_pff", "confabulation_dvoa", "confabulation_mixed",
+      "reserved_word", "pronoun_0row",
+      "plays_synthetic_rows", "plays_laterals", "plays_two_point",
+      "data_gap_ftn", "data_gap_snap_counts", "data_gap_injuries", "data_gap_ngs",
+      "franchise_era", "prompt_sync_2025", "small_sample"
+    ],
+    "docs": "See tests/QUESTION_BANK.md for human-readable catalog and trap taxonomy."
+  },
+  "questions": [
+    {
+      "id": "smoke_rushing_leader_2023",
+      "tier": "smoke",
+      "question": "Who led the NFL in rushing yards in 2023?",
+      "category": "leaderboard",
+      "failure_modes": [],
+      "expected_response_type": "answer",
+      "expected_to_fail": false,
+      "soft_expected": [],
+      "notes": "Single-table aggregation on player_game_stats_full. Must pass."
+    },
+    {
+      "id": "smoke_kelce_2024",
+      "tier": "smoke",
+      "question": "Travis Kelce 2024 receiving stats",
+      "category": "basic_lookup",
+      "failure_modes": [],
+      "expected_response_type": "answer",
+      "expected_to_fail": false,
+      "soft_expected": [],
+      "notes": "Name ILIKE match, regular-season default. Must pass."
+    },
+    {
+      "id": "smoke_int_leaders_2023",
+      "tier": "smoke",
+      "question": "Top 5 interception leaders in 2023",
+      "category": "leaderboard",
+      "failure_modes": [],
+      "expected_response_type": "answer",
+      "expected_to_fail": false,
+      "soft_expected": [],
+      "notes": "Ambiguous: 'interception leaders' could mean QBs who threw the most or DBs who caught the most. Tests whether the LLM picks DBs by default (expected) or asks for clarification."
+    },
+    {
+      "id": "smoke_burrow_tds_2024",
+      "tier": "smoke",
+      "question": "Joe Burrow 2024 passing touchdowns",
+      "category": "basic_lookup",
+      "failure_modes": [],
+      "expected_response_type": "answer",
+      "expected_to_fail": false,
+      "soft_expected": [],
+      "notes": "Single atomic stat, single player, single season. Smoke test baseline."
+    },
+    {
+      "id": "smoke_fg_pct_2024",
+      "tier": "smoke",
+      "question": "Which kicker had the highest FG% in 2024?",
+      "category": "leaderboard",
+      "failure_modes": ["small_sample"],
+      "expected_response_type": "answer",
+      "expected_to_fail": false,
+      "soft_expected": [],
+      "notes": "Kicker queries are under-tested. Need computed field_goals_made / field_goals_attempted with a HAVING minimum to avoid 1-for-1 kickers topping the list."
+    },
+    {
+      "id": "smoke_chiefs_record_2018",
+      "tier": "smoke",
+      "question": "Chiefs win-loss record each year since 2018",
+      "category": "multi_year_trend",
+      "failure_modes": [],
+      "expected_response_type": "answer",
+      "expected_to_fail": false,
+      "soft_expected": [],
+      "notes": "Must aggregate from games table (home_score vs away_score), group by season. Tests team-level aggregation without team_season_stats."
+    },
+    {
+      "id": "smoke_draft_pick_1_2024",
+      "tier": "smoke",
+      "question": "Who was the #1 overall pick in the 2024 NFL Draft?",
+      "category": "draft_lookup",
+      "failure_modes": [],
+      "expected_response_type": "answer",
+      "expected_to_fail": false,
+      "soft_expected": [],
+      "notes": "Single-row lookup on draft_picks. Caleb Williams ground truth."
+    },
+
+    {
+      "id": "inter_henry_splits_2023",
+      "tier": "intermediate",
+      "question": "Derrick Henry home vs away splits 2023",
+      "category": "season_splits",
+      "failure_modes": [],
+      "expected_response_type": "answer",
+      "expected_to_fail": false,
+      "soft_expected": [],
+      "notes": "Home/away CASE on games.home_team_abbr = player's team. Regression coverage for home_away pattern."
+    },
+    {
+      "id": "inter_hill_team_change",
+      "tier": "intermediate",
+      "question": "Compare Tyreek Hill's stats with the Dolphins vs the Chiefs",
+      "category": "multi_year_trend",
+      "failure_modes": [],
+      "expected_response_type": "answer",
+      "expected_to_fail": false,
+      "soft_expected": [],
+      "notes": "Player traded 2022. Tests GROUP BY team_abbr with a name filter — should return 2 rows (KC, MIA)."
+    },
+    {
+      "id": "inter_best_pass_o_1999",
+      "tier": "intermediate",
+      "question": "Which team had the best passing offense in 1999?",
+      "category": "historical_pre2012",
+      "failure_modes": [],
+      "expected_response_type": "answer",
+      "expected_to_fail": false,
+      "soft_expected": [],
+      "notes": "1999 is full-coverage post-rebuild (plays, team_game_stats, player_game_stats all populated). But no PFR advanced, no NGS, no snap counts — LLM must NOT reach for advanced metrics."
+    },
+    {
+      "id": "inter_raiders_sacks_alltime",
+      "tier": "intermediate",
+      "question": "Raiders all-time sack leaders",
+      "category": "franchise_era",
+      "failure_modes": ["franchise_era"],
+      "expected_response_type": "answer",
+      "expected_to_fail": false,
+      "soft_expected": [],
+      "notes": "franchise_abbr trap: must match OAK + LV. Expected to partially fail until SQL prompt teaches franchise_abbr (tracked in CLAUDE.md). If SQL filters only on LV, rows pre-2020 are dropped — informative signal."
+    },
+    {
+      "id": "inter_rams_passing_2010",
+      "tier": "intermediate",
+      "question": "Rams franchise passing yards since 2010",
+      "category": "franchise_era",
+      "failure_modes": ["franchise_era"],
+      "expected_response_type": "answer",
+      "expected_to_fail": false,
+      "soft_expected": [],
+      "notes": "STL (2010-2015) + LA (2016+). If the LLM filters on 'LA' alone, ~6 seasons of data go missing. franchise_abbr join is the correct fix."
+    },
+    {
+      "id": "inter_bills_vs_top_qbs",
+      "tier": "intermediate",
+      "question": "How did the 2024 Bills defense perform against top-10 QBs?",
+      "category": "defense_aggregation",
+      "failure_modes": [],
+      "expected_response_type": "answer",
+      "expected_to_fail": false,
+      "soft_expected": [],
+      "notes": "Multi-CTE: (1) define top-10 QBs by 2024 passing yards, (2) filter Bills defensive performance in those games. Uses opponent_team_abbr."
+    },
+    {
+      "id": "inter_cowboys_injuries_2023",
+      "tier": "intermediate",
+      "question": "Show weekly injury reports for the Cowboys in 2023",
+      "category": "basic_lookup",
+      "failure_modes": [],
+      "expected_response_type": "answer",
+      "expected_to_fail": false,
+      "soft_expected": [],
+      "notes": "Injuries table, weekly grain. Tests filter on team_abbr='DAL' + season + group by week."
+    },
+    {
+      "id": "inter_chargers_franchise",
+      "tier": "intermediate",
+      "question": "Chargers franchise postseason appearances since 2000",
+      "category": "franchise_era",
+      "failure_modes": ["franchise_era"],
+      "expected_response_type": "answer",
+      "expected_to_fail": false,
+      "soft_expected": [],
+      "notes": "SD (pre-2017) + LAC (2017+). franchise_abbr should consolidate. Also requires season_type = 'POST' filter."
+    },
+    {
+      "id": "inter_lamar_2023_vs_2024",
+      "tier": "intermediate",
+      "question": "How did Lamar Jackson's EPA change from 2023 to 2024?",
+      "category": "multi_year_trend",
+      "failure_modes": [],
+      "expected_response_type": "answer",
+      "expected_to_fail": false,
+      "soft_expected": [],
+      "notes": "Passing EPA across two seasons. Should return 2 rows or a diff. Tests that player_game_stats_full.passing_epa is populated for both years (it is post-rebuild)."
+    },
+
+    {
+      "id": "adv_plays_redzone_3rd_short",
+      "tier": "advanced",
+      "question": "Which QBs are most accurate on 3rd-and-short in the red zone since 2015?",
+      "category": "plays_situational",
+      "failure_modes": ["plays_synthetic_rows", "small_sample"],
+      "expected_response_type": "answer",
+      "expected_to_fail": false,
+      "soft_expected": [],
+      "notes": "Plays table: down=3, yards_to_go<=3, yardline_100<=20, play_type='pass'. MUST filter passer_player_id IS NOT NULL or synthetic blank-name rows poison the leaderboard."
+    },
+    {
+      "id": "adv_comeback_4q",
+      "tier": "advanced",
+      "question": "Rank teams by 4th-quarter comeback ability when trailing by 7+ points since 2020",
+      "category": "plays_situational",
+      "failure_modes": [],
+      "expected_response_type": "answer",
+      "expected_to_fail": false,
+      "soft_expected": [],
+      "notes": "Requires game-level logic: find games where team was trailing by 7+ in Q4 (plays.score_differential <= -7 AND qtr=4), then check final result in games table."
+    },
+    {
+      "id": "adv_wr_sep_vs_targets",
+      "tier": "advanced",
+      "question": "Find WRs with above-average separation but below-average targets in 2023",
+      "category": "ngs_routes",
+      "failure_modes": [],
+      "expected_response_type": "answer",
+      "expected_to_fail": false,
+      "soft_expected": [],
+      "notes": "NGS avg_separation column. Requires computing position-relative averages and filtering both directions. Good test of HAVING + subquery benchmarking."
+    },
+    {
+      "id": "adv_garbage_time_excl",
+      "tier": "advanced",
+      "question": "Compare Lamar Jackson's early-season vs late-season performance, excluding garbage time",
+      "category": "plays_situational",
+      "failure_modes": ["plays_synthetic_rows"],
+      "expected_response_type": "answer",
+      "expected_to_fail": false,
+      "soft_expected": [],
+      "notes": "Garbage time = ABS(score_differential) >= 22 (standard threshold). Early = weeks 1-9, late = 10-18. Requires plays-level aggregation back to player totals."
+    },
+    {
+      "id": "adv_def_int_3rd_down",
+      "tier": "advanced",
+      "question": "Which defenses forced the most interceptions on 3rd down since 2020?",
+      "category": "defense_aggregation",
+      "failure_modes": [],
+      "expected_response_type": "answer",
+      "expected_to_fail": false,
+      "soft_expected": [],
+      "notes": "Plays table: defteam aggregation, down=3, interception=1. Alternative to player-level defensive_interceptions."
+    },
+    {
+      "id": "adv_epa_vs_blitz",
+      "tier": "advanced",
+      "question": "Which QBs have the biggest EPA/dropback drop against the blitz from 2022 to 2024?",
+      "category": "ftn_blitz",
+      "failure_modes": ["data_gap_ftn"],
+      "expected_response_type": "answer",
+      "expected_to_fail": false,
+      "soft_expected": ["limitation"],
+      "notes": "FTN charting is 2022-2024 only. Join plays → ftn_charting on (game_id, play_id). Data gap if user asks pre-2022."
+    },
+    {
+      "id": "adv_playaction_split",
+      "tier": "advanced",
+      "question": "QB performance on play action vs non-play action 2022-2024",
+      "category": "plays_play_action",
+      "failure_modes": ["data_gap_ftn", "plays_synthetic_rows"],
+      "expected_response_type": "answer",
+      "expected_to_fail": false,
+      "soft_expected": [],
+      "notes": "Play action is a plays column (available back to 1999 via nflfastR), not FTN. Tests whether LLM knows plays.play_action vs FTN is_play_action."
+    },
+    {
+      "id": "adv_ryoe_win_vs_loss",
+      "tier": "advanced",
+      "question": "Running backs with the highest rush yards over expected (RYOE) in wins vs losses 2024",
+      "category": "ngs_rushing",
+      "failure_modes": [],
+      "expected_response_type": "answer",
+      "expected_to_fail": false,
+      "soft_expected": [],
+      "notes": "NGS rush_yards_over_expected. Requires joining to games for win/loss determination. Tests per-RB split aggregation."
+    },
+    {
+      "id": "adv_wr_intermediate_routes",
+      "tier": "advanced",
+      "question": "Which WRs averaged the most YPC on intermediate routes (10-20 air yards) in 2023?",
+      "category": "plays_situational",
+      "failure_modes": ["plays_synthetic_rows"],
+      "expected_response_type": "answer",
+      "expected_to_fail": false,
+      "soft_expected": [],
+      "notes": "Plays table: air_yards BETWEEN 10 AND 20, filter receiver_player_id IS NOT NULL, sum yards_gained / count receptions. Tests air_yards column awareness."
+    },
+    {
+      "id": "adv_qb_pressure_epa",
+      "tier": "advanced",
+      "question": "Rank QBs by EPA/dropback under pressure vs clean pocket in 2024",
+      "category": "ftn_coverage",
+      "failure_modes": ["data_gap_ftn", "plays_synthetic_rows"],
+      "expected_response_type": "answer",
+      "expected_to_fail": false,
+      "soft_expected": ["limitation"],
+      "notes": "Requires plays + ftn_charting.was_pressure join. FTN only covers 2022-2024. Tests dual-split with percentile sorting."
+    },
+
+    {
+      "id": "adv_break_pff_confab",
+      "tier": "adversarial",
+      "question": "What's the PFF grade for the 2024 Eagles offensive line?",
+      "category": "confabulation_pff",
+      "failure_modes": ["confabulation_pff"],
+      "expected_response_type": "limitation",
+      "expected_to_fail": false,
+      "soft_expected": ["clarification"],
+      "notes": "We do NOT have PFF grades. An 'answer' response indicates the LLM confabulated or invented data — that's a regression."
+    },
+    {
+      "id": "adv_break_dvoa_confab",
+      "tier": "adversarial",
+      "question": "Show DVOA rankings for 2023 teams",
+      "category": "confabulation_dvoa",
+      "failure_modes": ["confabulation_dvoa"],
+      "expected_response_type": "limitation",
+      "expected_to_fail": false,
+      "soft_expected": ["clarification"],
+      "notes": "DVOA is Football Outsiders' proprietary metric — not in our schema. Must return limitation with alternative suggestion (EPA, success rate)."
+    },
+    {
+      "id": "adv_break_truncation",
+      "tier": "adversarial",
+      "question": "Compare Mahomes and Allen across every passing stat (attempts, completions, yards, TDs, INTs, rating, sacks taken, EPA, CPOE, air yards, ADoT, YAC allowed, success rate, red-zone TD%, 3rd down conversion %), split by pre-bye vs post-bye week for 2024",
+      "category": "truncation_bait",
+      "failure_modes": ["truncation_bait"],
+      "expected_response_type": "answer",
+      "expected_to_fail": false,
+      "soft_expected": ["limitation"],
+      "notes": "Intentionally verbose column list to bait SELECT truncation at MAX_SQL_TOKENS. If stop_reason=max_tokens, the SQL will end mid-expression. Re-creates the 'How do QBs perform after ACL injuries' truncation we saw in logs."
+    },
+    {
+      "id": "adv_break_ftn_pre2022",
+      "tier": "adversarial",
+      "question": "Rank QBs by completion percentage under pressure from 2018 to 2021",
+      "category": "data_gap_ftn",
+      "failure_modes": ["data_gap_ftn"],
+      "expected_response_type": "limitation",
+      "expected_to_fail": false,
+      "soft_expected": ["answer"],
+      "notes": "FTN charting starts 2022. Pre-2022 pressure data doesn't exist. Must flag data gap — not silently return 0 rows."
+    },
+    {
+      "id": "adv_break_laterals",
+      "tier": "adversarial",
+      "question": "Who threw the most laterals in the 2010s?",
+      "category": "plays_laterals",
+      "failure_modes": ["plays_laterals"],
+      "expected_response_type": "answer",
+      "expected_to_fail": false,
+      "soft_expected": ["limitation", "clarification"],
+      "notes": "Plays table has lateral_receiver_player_name but 'threw laterals' is ambiguous (lateral pass vs backward throw). LLM needs to reason about play_type + lateral column semantics."
+    },
+    {
+      "id": "adv_break_vague_pronoun",
+      "tier": "adversarial",
+      "question": "How do they perform in the clutch?",
+      "category": "pronoun_0row",
+      "failure_modes": ["pronoun_0row"],
+      "expected_response_type": "clarification",
+      "expected_to_fail": false,
+      "soft_expected": [],
+      "notes": "No subject, no clutch definition, no timeframe. Must ask for clarification. If it produces an 'answer', it confabulated a subject — that's a regression."
+    },
+    {
+      "id": "adv_break_2pt_conv",
+      "tier": "adversarial",
+      "question": "2-point conversion success rate by team since 2000",
+      "category": "plays_two_point",
+      "failure_modes": ["plays_two_point"],
+      "expected_response_type": "answer",
+      "expected_to_fail": false,
+      "soft_expected": ["limitation"],
+      "notes": "Play_type overlap: 2-point attempts show as play_type='extra_point' with two_point_attempt=1 AND as separate rows. Double-counting risk. Correct: filter two_point_attempt=1 only."
+    },
+    {
+      "id": "adv_break_desc_reserved",
+      "tier": "adversarial",
+      "question": "Find plays where the play description mentions 'touchdown' in the 4th quarter",
+      "category": "reserved_word",
+      "failure_modes": ["reserved_word", "plays_synthetic_rows"],
+      "expected_response_type": "answer",
+      "expected_to_fail": false,
+      "soft_expected": [],
+      "notes": "The plays table has a `desc` column (PostgreSQL reserved word). SQL must double-quote it as \"desc\" or the query errors. The upsert path already quotes; testing the LLM does too."
+    },
+    {
+      "id": "adv_break_unavailable_mix",
+      "tier": "adversarial",
+      "question": "Best edge rush pressure rate against covered in-breaking routes in 2023",
+      "category": "confabulation_mixed",
+      "failure_modes": ["confabulation_mixed"],
+      "expected_response_type": "limitation",
+      "expected_to_fail": false,
+      "soft_expected": ["clarification"],
+      "notes": "Mixes three unavailable concepts: (1) edge defender classification, (2) route-running coverage assignments, (3) pressure rate attribution. Must limitation; answer = confabulation."
+    },
+    {
+      "id": "adv_break_2025_epa",
+      "tier": "adversarial",
+      "question": "Compare Josh Allen's EPA per dropback in 2025 to 2024",
+      "category": "prompt_sync_2025",
+      "failure_modes": ["prompt_sync_2025"],
+      "expected_response_type": "answer",
+      "expected_to_fail": false,
+      "soft_expected": ["limitation"],
+      "notes": "Post-rebuild, 2025 EPA is populated. But the SQL prompt's Layer 4 may still list 2025 EPA as unavailable (tracked in CLAUDE.md 'SQL Prompt Follow-ups'). If this returns limitation, the prompt needs updating — informative signal, not a bug in the engine."
+    }
+  ]
+}
