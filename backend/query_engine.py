@@ -5,52 +5,23 @@ import os
 import re
 import time
 from dataclasses import dataclass, field
-from pathlib import Path
 
 import anthropic
 
 from backend.db import execute_query
+from backend.prompt_assembler import PromptAssembler
 from backend.query_logger import QueryLogContext, QueryLogger
+from backend.router import QueryRouter, RouteDecision
+from backend.tools.handlers import parse_analysis_tool_use, parse_sql_tool_use
+from backend.tools.schemas import ANALYSIS_TOOLS, SQL_TOOLS
 
-PROMPTS_DIR = Path(__file__).parent / "prompts"
-SQL_SYSTEM_PROMPT = (PROMPTS_DIR / "sql_system.txt").read_text()
-ANALYSIS_SYSTEM_PROMPT = (PROMPTS_DIR / "analysis_system.txt").read_text()
-
-SQL_MODEL = "claude-sonnet-4-6"
-ANALYSIS_MODEL = "claude-sonnet-4-6"
 MAX_SQL_TOKENS = 4096
 MAX_ANALYSIS_TOKENS = 1024
 
 # Extended thinking: adds an internal reasoning block before the text response.
-# Gated on ENABLE_EXTENDED_THINKING=1 env var + router decision (see
-# _should_use_thinking) so simple lookups still run in the fast path.
+# Gated on ENABLE_EXTENDED_THINKING=1 env var + router decision (route.use_thinking)
+# so simple lookups still run in the fast path.
 THINKING_BUDGET = 2048  # min 1024; additive on top of MAX_SQL_TOKENS
-
-_COMPLEX_MARKERS = (
-    "without ", "with and without", "compare ", " vs ", " versus ",
-    "before and after", "how does ", "how do ", "why does ", " trend",
-    "most consistent", "most injury prone", "comeback",
-    "after injury", "after injuries", "perform after",
-    "excluding ", "other than", "besides ",
-)
-
-
-def _should_use_thinking(question: str, retry_after_error: bool = False) -> bool:
-    """Deterministic heuristic — no extra LLM call. Returns True when any
-    signal says the query benefits from multi-step reasoning. See claude.md
-    'Extended Thinking Router' for the rationale behind each signal."""
-    if retry_after_error:
-        return True
-    q = question.lower()
-    if any(marker in q for marker in _COMPLEX_MARKERS):
-        return True
-    # Multi-entity: conjunction + long question (proxy for "compare A and B")
-    if q.count(" and ") >= 1 and len(question.split()) > 10:
-        return True
-    # Long/multi-clause question
-    if len(question) > 140:
-        return True
-    return False
 
 
 def _extended_thinking_enabled() -> bool:
@@ -97,11 +68,15 @@ class QueryResult:
     thinking: str | None = None
     analysis: str | None = None
     clarification: str | None = None
+    clarification_options: list[str] = field(default_factory=list)
     limitation: str | None = None
+    limitation_alternative: str | None = None
     charts: list[dict] = field(default_factory=list)
     # Phase 1 rebuild: block-based editorial content model
     tier: str | None = None  # "lookup" | "analytical" | "editorial"
     blocks: list[dict] = field(default_factory=list)
+    explorations: list[dict] = field(default_factory=list)
+    route: RouteDecision | None = None
     warning: str | None = None
     error: str | None = None
 
@@ -111,6 +86,8 @@ class QueryEngine:
         self.db = db_conn
         self.client = anthropic.Anthropic()
         self.logger = logger
+        self.router = QueryRouter(self.client, self.logger)
+        self.prompts = PromptAssembler()
 
     def ask(self, question: str, conversation_history: list[dict] | None = None) -> QueryResult:
         result = QueryResult(question=question)
@@ -120,32 +97,40 @@ class QueryEngine:
             result.query_id = ctx.query_id
 
         try:
-            # Step 1: Generate SQL
+            # Step 0: Route (Haiku classifier → tier-specific model + timeout)
+            route = self.router.classify(question, ctx, conversation_history)
+            result.route = route
+
+            # Step 1: Generate SQL (or clarification / limitation via tool_use)
             try:
-                result.sql, sql_thinking = self._generate_sql(
-                    question, ctx, conversation_history
+                sql_outcome = self._generate_sql(
+                    question, ctx, conversation_history, route
                 )
-                if sql_thinking:
-                    result.thinking = sql_thinking
-                if ctx:
-                    ctx.record_sql(result.sql)
             except Exception as e:
                 result.error = f"SQL generation failed: {e}"
                 if ctx:
                     ctx.record_error(result.error)
                 return result
 
-            # Step 1b: Check for CLARIFICATION / LIMITATION responses
-            if result.sql and result.sql.startswith("CLARIFICATION:"):
+            kind = sql_outcome[0]
+            sql_thinking = sql_outcome[-1]
+            if sql_thinking:
+                result.thinking = sql_thinking
+
+            if kind == "clarification":
                 result.response_type = "clarification"
-                result.clarification = result.sql[len("CLARIFICATION:"):].strip()
-                result.sql = None
+                result.clarification = sql_outcome[1]
+                result.clarification_options = sql_outcome[2] or []
                 return result
-            if result.sql and result.sql.startswith("LIMITATION:"):
+            if kind == "limitation":
                 result.response_type = "limitation"
-                result.limitation = result.sql[len("LIMITATION:"):].strip()
-                result.sql = None
+                result.limitation = sql_outcome[1]
+                result.limitation_alternative = sql_outcome[2]
                 return result
+
+            result.sql = sql_outcome[1]
+            if ctx:
+                ctx.record_sql(result.sql)
 
             # Step 2: Validate SQL
             validation_error, result.sql = self._validate_sql(result.sql)
@@ -158,7 +143,11 @@ class QueryEngine:
 
             # Step 3: Execute SQL
             try:
-                result.columns, result.rows = execute_query(self.db, result.sql)
+                result.columns, result.rows = execute_query(
+                    self.db,
+                    result.sql,
+                    statement_timeout_ms=route.statement_timeout_ms,
+                )
                 if ctx:
                     ctx.record_results(result.columns, len(result.rows), result.rows)
             except Exception as e:
@@ -169,7 +158,7 @@ class QueryEngine:
                 # Force extended thinking on retry — model already failed once,
                 # so the reasoning budget is cheap insurance.
                 retry_sql, retry_thinking = self._retry_sql(
-                    question, result.sql, str(e), ctx
+                    question, result.sql, str(e), ctx, route
                 )
                 if retry_thinking:
                     # Concatenate retry thinking onto any prior thinking so
@@ -191,7 +180,11 @@ class QueryEngine:
                             ctx.record_error(validation_error)
                         return result
                     try:
-                        result.columns, result.rows = execute_query(self.db, result.sql)
+                        result.columns, result.rows = execute_query(
+                            self.db,
+                            result.sql,
+                            statement_timeout_ms=route.statement_timeout_ms,
+                        )
                         if ctx:
                             ctx.record_results(result.columns, len(result.rows), result.rows)
                     except Exception as e2:
@@ -214,13 +207,21 @@ class QueryEngine:
             # Step 4: Generate analysis
             if result.rows:
                 try:
-                    analysis_text, charts_list, tier, blocks, self_check_warning = self._analyze_results(
-                        question, result.sql, result.columns, result.rows, ctx
+                    (
+                        analysis_text,
+                        charts_list,
+                        tier,
+                        blocks,
+                        self_check_warning,
+                        explorations,
+                    ) = self._analyze_results(
+                        question, result.sql, result.columns, result.rows, ctx, route
                     )
                     result.analysis = analysis_text
                     result.charts = charts_list
                     result.tier = tier
                     result.blocks = blocks
+                    result.explorations = explorations
                     if self_check_warning:
                         result.warning = self_check_warning
                     if ctx:
@@ -239,25 +240,35 @@ class QueryEngine:
         question: str,
         ctx: QueryLogContext | None = None,
         conversation_history: list[dict] | None = None,
-    ) -> tuple[str, str | None]:
-        """Generate SQL (or CLARIFICATION: / LIMITATION: sentinel).
+        route: RouteDecision | None = None,
+    ) -> tuple:
+        """Generate SQL via tool_use, with text fallback.
 
-        Returns (sql_text, thinking_text). `thinking_text` is non-None only
-        when the extended thinking router fires AND the feature flag is on.
+        Returns a tuple discriminated by kind:
+          ("sql", sql_text, thinking_text)
+          ("clarification", question, options, thinking_text)
+          ("limitation", explanation, alternative, thinking_text)
+
+        `thinking_text` is non-None only when the router says the query is
+        complex AND the extended-thinking feature flag is on.
         """
+        route = route or RouteDecision()
         messages = []
         if conversation_history:
             for msg in conversation_history[-6:]:
                 messages.append({"role": msg["role"], "content": msg["content"]})
         messages.append({"role": "user", "content": question})
 
-        use_thinking = _extended_thinking_enabled() and _should_use_thinking(question)
+        use_thinking = _extended_thinking_enabled() and route.use_thinking
         max_tokens = MAX_SQL_TOKENS + (THINKING_BUDGET if use_thinking else 0)
+        system_prompt = self.prompts.build_sql_prompt(route)
         create_kwargs = {
-            "model": SQL_MODEL,
+            "model": route.sql_model,
             "max_tokens": max_tokens,
-            "system": _cached_system(SQL_SYSTEM_PROMPT),
+            "system": _cached_system(system_prompt),
             "messages": messages,
+            "tools": SQL_TOOLS,
+            "tool_choice": {"type": "any"},
         }
         if use_thinking:
             create_kwargs["thinking"] = {
@@ -278,8 +289,8 @@ class QueryEngine:
             if ctx:
                 ctx.record_llm_call(
                     call_type="sql_generation",
-                    model=SQL_MODEL,
-                    system_prompt=SQL_SYSTEM_PROMPT,
+                    model=route.sql_model,
+                    system_prompt=system_prompt,
                     messages=messages,
                     max_tokens=max_tokens,
                     response=response,
@@ -292,16 +303,42 @@ class QueryEngine:
                 "SQL generation exceeded token limit — query too complex. Try a simpler question."
             )
 
-        sql, thinking = _split_thinking_and_text(response)
-        if sql is None:
+        _, thinking = _split_thinking_and_text(response)
+
+        parsed = parse_sql_tool_use(response)
+        if parsed is not None:
+            kind = parsed[0]
+            if kind == "sql":
+                return ("sql", parsed[1], thinking)
+            if kind == "clarification":
+                return ("clarification", parsed[1], parsed[2], thinking)
+            if kind == "limitation":
+                return ("limitation", parsed[1], parsed[2], thinking)
+
+        if ctx:
+            try:
+                ctx.record_warning("tool_use parse failed, using text fallback")
+            except Exception:
+                pass
+
+        return self._parse_sql_text_fallback(response, thinking)
+
+    @staticmethod
+    def _parse_sql_text_fallback(response, thinking: str | None) -> tuple:
+        """Legacy text-sentinel parser kept for one release cycle."""
+        text, _ = _split_thinking_and_text(response)
+        if text is None:
             raise ValueError("SQL generation returned no text block.")
-        sql = sql.strip()
-        # Strip markdown code fences if present
-        if sql.startswith("```"):
-            sql = re.sub(r"^```\w*\n?", "", sql)
-            sql = re.sub(r"\n?```$", "", sql)
-            sql = sql.strip()
-        return sql, thinking
+        text = text.strip()
+        if text.startswith("```"):
+            text = re.sub(r"^```\w*\n?", "", text)
+            text = re.sub(r"\n?```$", "", text)
+            text = text.strip()
+        if text.startswith("CLARIFICATION:"):
+            return ("clarification", text[len("CLARIFICATION:"):].strip(), [], thinking)
+        if text.startswith("LIMITATION:"):
+            return ("limitation", text[len("LIMITATION:"):].strip(), None, thinking)
+        return ("sql", text, thinking)
 
     def _validate_sql(self, sql: str) -> tuple[str | None, str]:
         """Returns (error_message, possibly_modified_sql). Error is None if OK."""
@@ -321,29 +358,36 @@ class QueryEngine:
         bad_sql: str,
         error: str,
         ctx: QueryLogContext | None = None,
+        route: RouteDecision | None = None,
     ) -> tuple[str | None, str | None]:
-        """Ask Claude to fix a broken SQL query. Returns (fixed_sql, thinking)
-        or (None, None) on failure. Extended thinking is forced on here when
-        the feature flag is on — the model already failed once, so a reasoning
-        budget is cheap insurance."""
+        """Ask Claude to fix a broken SQL query via the generate_sql tool.
+        Returns (fixed_sql, thinking) or (None, None) on failure. Extended
+        thinking is forced on here when the feature flag is on — the model
+        already failed once, so a reasoning budget is cheap insurance."""
+        route = route or RouteDecision()
         messages = [
             {"role": "user", "content": question},
             {"role": "assistant", "content": bad_sql},
             {
                 "role": "user",
-                "content": f"That SQL produced this error:\n{error}\n\nPlease fix the SQL. Output ONLY the corrected SQL.",
+                "content": f"That SQL produced this error:\n{error}\n\nPlease fix the SQL by calling the generate_sql tool with the corrected query.",
             },
         ]
 
-        use_thinking = _extended_thinking_enabled() and _should_use_thinking(
-            question, retry_after_error=True
-        )
+        # Retry always gets thinking when the feature flag is on — the model
+        # already failed once, so the reasoning budget is cheap insurance.
+        use_thinking = _extended_thinking_enabled()
         max_tokens = MAX_SQL_TOKENS + (THINKING_BUDGET if use_thinking else 0)
+        system_prompt = self.prompts.build_sql_prompt(route)
         create_kwargs = {
-            "model": SQL_MODEL,
+            "model": route.sql_model,
             "max_tokens": max_tokens,
-            "system": _cached_system(SQL_SYSTEM_PROMPT),
+            "system": _cached_system(system_prompt),
             "messages": messages,
+            "tools": SQL_TOOLS,
+            "tool_choice": (
+                {"type": "any"} if use_thinking else {"type": "tool", "name": "generate_sql"}
+            ),
         }
         if use_thinking:
             create_kwargs["thinking"] = {
@@ -364,8 +408,8 @@ class QueryEngine:
             if ctx:
                 ctx.record_llm_call(
                     call_type="sql_retry",
-                    model=SQL_MODEL,
-                    system_prompt=SQL_SYSTEM_PROMPT,
+                    model=route.sql_model,
+                    system_prompt=system_prompt,
                     messages=messages,
                     max_tokens=max_tokens,
                     response=response,
@@ -376,15 +420,26 @@ class QueryEngine:
         if response.stop_reason == "max_tokens":
             return None, None
 
-        sql, thinking = _split_thinking_and_text(response)
-        if sql is None:
+        _, thinking = _split_thinking_and_text(response)
+        parsed = parse_sql_tool_use(response)
+        if parsed is not None and parsed[0] == "sql":
+            return parsed[1], thinking
+
+        if ctx:
+            try:
+                ctx.record_warning("tool_use retry parse failed, using text fallback")
+            except Exception:
+                pass
+
+        text, _ = _split_thinking_and_text(response)
+        if text is None:
             return None, thinking
-        sql = sql.strip()
-        if sql.startswith("```"):
-            sql = re.sub(r"^```\w*\n?", "", sql)
-            sql = re.sub(r"\n?```$", "", sql)
-            sql = sql.strip()
-        return sql, thinking
+        text = text.strip()
+        if text.startswith("```"):
+            text = re.sub(r"^```\w*\n?", "", text)
+            text = re.sub(r"\n?```$", "", text)
+            text = text.strip()
+        return text, thinking
 
     def _analyze_results(
         self,
@@ -393,19 +448,20 @@ class QueryEngine:
         columns: list[str],
         rows: list[tuple],
         ctx: QueryLogContext | None = None,
-    ) -> tuple[str, list[dict], str | None, list[dict], str | None]:
-        """Returns (analysis_text, charts_list, tier, blocks, self_check_warning).
+        route: RouteDecision | None = None,
+    ) -> tuple[str, list[dict], str | None, list[dict], str | None, list[dict]]:
+        """Returns (analysis_text, charts_list, tier, blocks, self_check_warning, explorations).
 
-        Parses the [RESPONSE]{tier, blocks}[/RESPONSE] envelope emitted by the
-        analysis prompt, plus the trailing [SELF_CHECK: ...] tag. Reconstructs
-        `analysis_text` from answer/paragraph/pullquote blocks for backwards
-        compat with the log viewer and /q/[slug] cached pages. Extracts chart
-        descriptors from any `chart`-type blocks for backwards compat with
-        existing frontend chart rendering.
+        Calls the `emit_response` tool. Reconstructs `analysis_text` from
+        answer/paragraph/pullquote blocks for backwards compat with the log
+        viewer and /q/[slug] cached pages. Extracts chart descriptors from
+        any `chart`-type blocks for backwards compat with existing frontend
+        chart rendering.
 
-        On malformed JSON, falls back to a single-paragraph block containing
-        the raw analysis text and tier="lookup".
+        On tool_use parse failure, falls back to the legacy [RESPONSE]
+        envelope + [SELF_CHECK] regex parser.
         """
+        route = route or RouteDecision()
         # Format results as a readable table (limit to first 30 rows for the prompt)
         display_rows = rows[:30]
         header = " | ".join(columns)
@@ -426,15 +482,18 @@ class QueryEngine:
 
         messages = [{"role": "user", "content": user_message}]
 
+        system_prompt = self.prompts.build_analysis_prompt(route)
         start = time.perf_counter()
         error = None
         response = None
         try:
             response = self.client.messages.create(
-                model=ANALYSIS_MODEL,
+                model=route.analysis_model,
                 max_tokens=MAX_ANALYSIS_TOKENS,
-                system=_cached_system(ANALYSIS_SYSTEM_PROMPT),
+                system=_cached_system(system_prompt),
                 messages=messages,
+                tools=ANALYSIS_TOOLS,
+                tool_choice={"type": "tool", "name": "emit_response"},
             )
         except Exception as e:
             error = str(e)
@@ -444,8 +503,8 @@ class QueryEngine:
             if ctx:
                 ctx.record_llm_call(
                     call_type="analysis",
-                    model=ANALYSIS_MODEL,
-                    system_prompt=ANALYSIS_SYSTEM_PROMPT,
+                    model=route.analysis_model,
+                    system_prompt=system_prompt,
                     messages=messages,
                     max_tokens=MAX_ANALYSIS_TOKENS,
                     response=response,
@@ -453,10 +512,42 @@ class QueryEngine:
                     error=error,
                 )
 
-        raw_text = response.content[0].text.strip()
+        parsed = parse_analysis_tool_use(response)
+        if parsed is not None:
+            tier, blocks, self_check, concern_reason, explorations = parsed
+            self_check_warning = concern_reason if self_check == "concern" else None
+            analysis_text = self._reconstruct_analysis(blocks, "")
+            charts_list = self._extract_charts_from_blocks(blocks)
+            return analysis_text, charts_list, tier, blocks, self_check_warning, explorations
 
-        # Parse self-check tag FIRST so the CONCERN reason is captured even
-        # when the envelope parse fails.
+        if ctx:
+            try:
+                ctx.record_warning("analysis tool_use parse failed, using text fallback")
+            except Exception:
+                pass
+
+        return self._analyze_text_fallback(response, ctx)
+
+    def _analyze_text_fallback(
+        self,
+        response,
+        ctx: QueryLogContext | None,
+    ) -> tuple[str, list[dict], str | None, list[dict], str | None, list[dict]]:
+        """Legacy [RESPONSE] envelope + [SELF_CHECK] regex parser kept for one
+        release cycle."""
+        text_block = None
+        for block in response.content:
+            btype = getattr(block, "type", None) or (
+                block.get("type") if isinstance(block, dict) else None
+            )
+            if btype == "text":
+                text_block = getattr(block, "text", None) or (
+                    block.get("text") if isinstance(block, dict) else None
+                )
+                if text_block:
+                    break
+        raw_text = (text_block or "").strip()
+
         self_check_warning = None
         if "[SELF_CHECK:" in raw_text:
             check_match = re.search(r"\[SELF_CHECK:\s*CONCERN:\s*(.+?)\]", raw_text)
@@ -467,8 +558,7 @@ class QueryEngine:
         tier, blocks = self._parse_response_envelope(raw_text, ctx)
         analysis_text = self._reconstruct_analysis(blocks, raw_text)
         charts_list = self._extract_charts_from_blocks(blocks)
-
-        return analysis_text, charts_list, tier, blocks, self_check_warning
+        return analysis_text, charts_list, tier, blocks, self_check_warning, []
 
     @staticmethod
     def _parse_response_envelope(

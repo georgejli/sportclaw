@@ -1,0 +1,107 @@
+EXAMPLE: Compare two QBs' EPA in close games (play-level comparison)
+Question: "compare Patrick Mahomes EPA in close games with Lamar Jackson"
+
+WITH target_players AS (
+    SELECT gsis_id
+    FROM players
+    WHERE (full_name ILIKE '%mahomes%' OR full_name ILIKE '%lamar jackson%')
+      AND position = 'QB'
+),
+close_game_plays AS (
+    SELECT
+        p.passer_player_id,
+        p.passer_player_name,
+        p.season,
+        p.epa,
+        p.cpoe,
+        p.complete_pass,
+        p.pass_attempt,
+        p.qb_dropback,
+        p.pass_touchdown,
+        p.interception
+    FROM plays p
+    WHERE p.passer_player_id IN (SELECT gsis_id FROM target_players)
+      AND p.season BETWEEN 2020 AND 2024
+      AND p.season_type = 'REG'
+      AND p.qb_dropback = 1
+      AND ABS(p.score_differential) <= 8
+)
+SELECT
+    passer_player_name,
+    COUNT(*) AS dropbacks,
+    ROUND(AVG(epa)::numeric, 3) AS epa_per_dropback,
+    ROUND(SUM(epa)::numeric, 2) AS total_epa,
+    ROUND(AVG(cpoe)::numeric, 2) AS avg_cpoe,
+    SUM(pass_touchdown::int) AS tds,
+    SUM(interception::int) AS ints
+FROM close_game_plays
+GROUP BY passer_player_name
+ORDER BY epa_per_dropback DESC
+LIMIT 10;
+
+Why this shape:
+- `passer_player_id IN (SELECT gsis_id FROM players ...)` uses the plays_passer_idx index instead of scanning 1.28M rows by name.
+- Filtering season first + season_type='REG' + qb_dropback=1 cuts the row count by 80%+ before GROUP BY.
+- ABS(score_differential) <= 8 is the standard "close game" / one-score-game definition.
+- Always filter passer_player_id IS NOT NULL (implicit via the IN join, but be explicit if you change shape) — nflverse emits blank-name synthetic rows that carry EPA.
+
+---
+
+EXAMPLE: Compare season passing yards between two QBs
+Question: "Josh Allen vs Mahomes season passing yards"
+
+SELECT player_name, season,
+    SUM(completions) AS completions, SUM(pass_attempts) AS attempts,
+    SUM(passing_yards) AS passing_yards, SUM(passing_touchdowns) AS passing_tds,
+    SUM(interceptions) AS ints,
+    ROUND(SUM(completions)::numeric / NULLIF(SUM(pass_attempts), 0) * 100, 1) AS comp_pct
+FROM player_game_stats_full
+WHERE player_name ILIKE ANY(ARRAY['%josh allen%', '%mahomes%'])
+    AND player_position = 'QB'
+    AND season_type = 'REG'
+GROUP BY player_name, season
+ORDER BY season DESC, passing_yards DESC
+LIMIT 50;
+
+---
+
+EXAMPLE: Compare a QB with and without his WR1 (uses snap_counts to detect who played)
+Question: "How does Josh Allen play without his number 1 receiver?"
+
+-- Step 1: Find the WR1 (most targets) per season on BUF.
+-- Step 2: Use snap_counts to find games where that WR1 had 0 offense snaps.
+-- Step 3: Compare Allen's stats with/without WR1.
+-- Only works for 2012-2024 (snap_counts not available for 2025).
+WITH wr1_per_season AS (
+    SELECT season, player_name, player_id, targets,
+        ROW_NUMBER() OVER (PARTITION BY season ORDER BY targets DESC) AS rn
+    FROM (
+        SELECT season, player_name, player_id, SUM(targets) AS targets
+        FROM player_game_stats_full
+        WHERE team_abbr = 'BUF' AND player_position = 'WR'
+            AND season_type = 'REG' AND season BETWEEN 2020 AND 2024
+        GROUP BY season, player_name, player_id
+    ) sub
+),
+wr1_game_status AS (
+    SELECT g.id AS game_id, g.season, w.player_name AS wr1_name,
+        COALESCE(sc.offense_snaps, 0) > 0 AS wr1_played
+    FROM wr1_per_season w
+    JOIN games g ON g.season = w.season AND g.season_type = 'REG'
+        AND (g.home_team_abbr = 'BUF' OR g.away_team_abbr = 'BUF')
+    LEFT JOIN snap_counts sc ON sc.game_id = g.id AND sc.player_id = w.player_id
+    WHERE w.rn = 1
+)
+SELECT
+    CASE WHEN ws.wr1_played THEN 'With WR1' ELSE 'Without WR1' END AS split,
+    COUNT(*) AS games,
+    ROUND(AVG(pgs.passing_yards), 1) AS avg_pass_yds,
+    SUM(pgs.passing_touchdowns) AS pass_tds,
+    SUM(pgs.interceptions) AS ints,
+    ROUND(SUM(pgs.completions)::numeric / NULLIF(SUM(pgs.pass_attempts), 0) * 100, 1) AS comp_pct,
+    SUM(CASE WHEN pgs.team_won THEN 1 ELSE 0 END) AS wins
+FROM player_game_stats_full pgs
+JOIN wr1_game_status ws ON pgs.game_id = ws.game_id
+WHERE pgs.player_name ILIKE '%josh allen%' AND pgs.player_position = 'QB'
+GROUP BY ws.wr1_played
+LIMIT 50;

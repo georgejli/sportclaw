@@ -10,7 +10,7 @@ DATABASE_URL = os.environ.get(
     "postgresql://sportclaw:sportclaw@localhost:5432/sportclaw",
 )
 
-STATEMENT_TIMEOUT_MS = 5000
+DEFAULT_STATEMENT_TIMEOUT_MS = 5000
 
 
 def get_connection():
@@ -26,14 +26,18 @@ def get_writable_connection():
     return conn
 
 
-def execute_query(conn, sql: str) -> tuple[list[str], list[tuple]]:
-    """Execute a read-only SQL query with a timeout.
+def execute_query(
+    conn,
+    sql: str,
+    statement_timeout_ms: int = DEFAULT_STATEMENT_TIMEOUT_MS,
+) -> tuple[list[str], list[tuple]]:
+    """Execute a read-only SQL query with a per-call statement timeout.
 
     Returns (column_names, rows).
     Raises psycopg2.Error on failure.
     """
     with conn.cursor() as cur:
-        cur.execute(f"SET statement_timeout = '{STATEMENT_TIMEOUT_MS}'")
+        cur.execute(f"SET statement_timeout = '{int(statement_timeout_ms)}'")
         cur.execute(sql)
         columns = [desc[0] for desc in cur.description]
         rows = cur.fetchall()

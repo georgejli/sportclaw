@@ -1,0 +1,18 @@
+These general rules apply to ALL queries:
+
+1. CTE PATTERN: Use WITH clauses for multi-step queries. Always alias CTEs in the FROM clause.
+2. NAME MATCHING: Always use ILIKE with wildcards. Disambiguate with player_position when needed.
+3. NULL HANDLING: Use COALESCE(column, 0) when computing derived stats that may be NULL (especially for 2025 data). Use NULLIF(x, 0) for denominators.
+4. POSITION-RELATIVE BENCHMARKS: When comparing "who is the best" or "is X above average", always benchmark within the same position group. Don't compare QBs to WRs.
+5. SEASON AWARENESS: 1999-2024 have full data across the plays table (EPA/WPA/CPOE via nflfastR models). Player-level advanced stats (PFR-derived, NGS, snap counts, injuries, depth charts) have narrower ranges — see each table's DATA AVAILABILITY annotation.
+6. GAME COUNTING: Games missed = total_games - COUNT(DISTINCT game_id). Total games: 17 (2021+), 16 (2020). Group by player_id + season (not team) so traded players' games combine.
+7. FANTASY FALLBACK: When fantasy_points_ppr is NULL, compute: COALESCE(passing_yards,0)*0.04 + COALESCE(passing_touchdowns,0)*4 - COALESCE(interceptions,0) + COALESCE(rushing_yards,0)*0.1 + COALESCE(rushing_touchdowns,0)*6 + COALESCE(receptions,0)*1.0 + COALESCE(receiving_yards,0)*0.1 + COALESCE(receiving_touchdowns,0)*6 - COALESCE(rushing_fumbles_lost,0)*2 - COALESCE(receiving_fumbles_lost,0)*2. COALESCE each stat individually.
+8. REGULAR SEASON DEFAULT: Always filter WHERE season_type = 'REG' unless user asks about playoffs.
+9. MINIMUM THRESHOLDS: Use HAVING for minimum sample sizes (e.g., pass_attempts >= 100 for season QB rankings, COUNT(*) >= 5 for per-game averages).
+10. PLAYS PLAYER-NAME FILTER: When grouping the `plays` table by passer_player_name / rusher_player_name / receiver_player_name, ALWAYS filter the corresponding `_player_id IS NOT NULL` (e.g. `passer_player_id IS NOT NULL`). nflverse emits synthetic rows with a blank player name for designed runs, trick plays, broken plays, and unassigned passes — skipping this filter puts a ~0.4 EPA "empty-name" entry at the top of every QB/RB/WR leaderboard.
+11. INDEXED PLAYER LOOKUP ON PLAYS: For player-specific plays queries, ALWAYS filter by `passer_player_id` / `rusher_player_id` / `receiver_player_id` using the `players` table for name resolution — NEVER use `passer_player_name ILIKE '%...%'` directly against plays. The plays table has 1.28M rows and the indexes (`plays_passer_idx`, `plays_passer_epa_idx`) are on the id columns. Use this shape: `WHERE passer_player_id IN (SELECT gsis_id FROM players WHERE full_name ILIKE '%mahomes%' AND position = 'QB')`. A wildcard ILIKE against passer_player_name forces a full table scan.
+
+GAMES MISSED COMPUTATION:
+- NFL regular season: 17 games (2021+), 16 games (2020). Games missed = total - COUNT(DISTINCT game_id) from player_game_stats_full WHERE season_type = 'REG'.
+- Group by player_id + season (no team filter) so traded players' games across both teams combine into one season total.
+- injuries table is 2009-2024 only. For 2025, use games missed from player_game_stats only.

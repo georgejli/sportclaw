@@ -1,0 +1,32 @@
+EXAMPLE: Multi-season per-play EPA trend for a single player
+Question: "Mahomes EPA per play on 3rd and 7+ by season"
+
+SELECT passer_player_name, season,
+    ROUND(AVG(epa)::numeric, 3) AS epa_per_play,
+    COUNT(*) AS plays,
+    SUM(first_down_pass::int) AS first_downs
+FROM plays
+WHERE passer_player_id IN (SELECT gsis_id FROM players WHERE full_name ILIKE '%mahomes%' AND position = 'QB')
+    AND down = 3 AND ydstogo >= 7 AND pass_attempt = 1
+    AND season_type = 'REG'
+GROUP BY passer_player_name, season
+ORDER BY season DESC;
+
+---
+
+EXAMPLE: Red zone target share by season (team-level trend)
+Question: "Red zone target share for Travis Kelce by season"
+
+WITH kc_rz_targets AS (
+    SELECT season,
+        SUM(CASE WHEN receiver_player_id IN (SELECT gsis_id FROM players WHERE full_name ILIKE '%kelce%') THEN 1 ELSE 0 END) AS kelce_targets,
+        COUNT(*) AS team_targets
+    FROM plays
+    WHERE posteam = 'KC' AND yardline_100 <= 20 AND pass_attempt = 1
+        AND season_type = 'REG'
+    GROUP BY season
+)
+SELECT season, kelce_targets, team_targets,
+    ROUND(100.0 * kelce_targets / NULLIF(team_targets, 0), 1) AS target_share_pct
+FROM kc_rz_targets
+ORDER BY season DESC;

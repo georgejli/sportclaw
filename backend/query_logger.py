@@ -36,6 +36,7 @@ class LLMCallRecord:
     cache_read_input_tokens: int = 0
     latency_ms: float = 0.0
     error: str | None = None
+    tool_uses: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -99,12 +100,21 @@ class QueryLogContext:
         )
 
         if response is not None:
-            # Extract text from response content blocks
+            # Extract text + tool_use blocks from response content
             texts = []
+            tool_uses = []
             for block in response.content:
-                if block.type == "text":
+                btype = getattr(block, "type", None)
+                if btype == "text":
                     texts.append(block.text)
+                elif btype == "tool_use":
+                    tool_uses.append({
+                        "name": getattr(block, "name", None),
+                        "input": getattr(block, "input", None),
+                    })
             record.response_text = "\n".join(texts) if texts else None
+            if tool_uses:
+                record.tool_uses = tool_uses
 
             # Response metadata
             record.response_id = getattr(response, "id", None)

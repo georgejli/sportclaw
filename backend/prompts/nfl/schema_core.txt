@@ -1,0 +1,123 @@
+-- PRIMARY VIEW: Use this for 90% of queries.
+-- Joins player_game_stats + players + games. One row per player per game.
+CREATE VIEW player_game_stats_full AS SELECT
+    -- From player_game_stats:
+    pgs.id, pgs.player_id, pgs.game_id,
+    pgs.season, pgs.week, pgs.season_type,  -- 'REG' or 'POST'
+    pgs.team_abbr,                           -- player's team
+    pgs.opponent_team_abbr,                  -- opposing team
+
+    -- Passing
+    pgs.completions, pgs.pass_attempts, pgs.passing_yards,
+    pgs.passing_touchdowns, pgs.interceptions,
+    pgs.sacks, pgs.sack_yards,
+    pgs.passing_air_yards, pgs.passing_yards_after_catch,
+    pgs.passing_first_downs, pgs.passing_2pt_conversions,
+    pgs.passing_epa,    -- Total EPA on pass plays.
+    pgs.dakota,          -- Adjusted EPA+CPOE composite.
+
+    -- Rushing
+    pgs.carries, pgs.rushing_yards, pgs.rushing_touchdowns,
+    pgs.rushing_fumbles, pgs.rushing_fumbles_lost,
+    pgs.rushing_first_downs, pgs.rushing_2pt_conversions,
+    pgs.rushing_epa,
+
+    -- Receiving
+    pgs.receptions, pgs.targets, pgs.receiving_yards,
+    pgs.receiving_touchdowns, pgs.receiving_fumbles, pgs.receiving_fumbles_lost,
+    pgs.receiving_air_yards, pgs.receiving_yards_after_catch,
+    pgs.receiving_first_downs, pgs.receiving_2pt_conversions,
+    pgs.receiving_epa,
+
+    -- Share metrics
+    pgs.target_share, pgs.air_yards_share, pgs.wopr,
+
+    -- Fantasy
+    pgs.fantasy_points_standard,
+    pgs.fantasy_points_half_ppr,
+    pgs.fantasy_points_ppr,
+
+    -- Kicking
+    pgs.field_goal_attempts, pgs.field_goal_makes,
+    pgs.extra_point_attempts, pgs.extra_point_makes,
+
+    -- Defense (individual player defensive stats)
+    pgs.total_tackles, pgs.solo_tackles, pgs.tackles_for_loss,
+    pgs.defensive_sacks, pgs.qb_hits, pgs.passes_defended,
+    pgs.defensive_interceptions, pgs.interception_yards,
+    pgs.fumbles_forced, pgs.fumbles_recovered_def,
+
+    -- Returns
+    pgs.kick_returns, pgs.kick_return_yards,
+    pgs.punt_returns, pgs.punt_return_yards,
+
+    -- From players table:
+    p.full_name AS player_name,
+    p.position AS player_position,         -- QB, RB, WR, TE, K, etc.
+    p.position_group AS player_position_group,
+
+    -- From games table:
+    g.game_date,
+    g.home_team_abbr, g.away_team_abbr,
+    g.home_score, g.away_score,
+    g.spread_line, g.total_line,
+    g.overtime, g.roof, g.surface, g.temperature_f,
+
+    -- Computed columns:
+    CASE WHEN pgs.team_abbr = g.home_team_abbr THEN 'home' ELSE 'away' END AS home_away,
+    CASE
+        WHEN pgs.team_abbr = g.home_team_abbr AND g.home_score > g.away_score THEN TRUE
+        WHEN pgs.team_abbr = g.away_team_abbr AND g.away_score > g.home_score THEN TRUE
+        WHEN g.home_score = g.away_score THEN NULL
+        ELSE FALSE
+    END AS team_won
+FROM player_game_stats pgs
+JOIN players p ON pgs.player_id = p.id
+JOIN games g ON pgs.game_id = g.id;
+-- DATA AVAILABILITY: 1999-current. All counting stats, EPA, CPOE, dakota, share metrics, and fantasy points populated across the entire range via nflfastR models.
+
+-- TEAMS: 36 rows — 32 current franchises plus historical aliases (OAK, STL, LAR, SD) for era-correct joins.
+-- franchise_abbr maps each era name to its canonical current name
+-- (OAK -> LV, STL/LAR -> LA, SD -> LAC) so franchise-generic queries join cleanly across relocations.
+CREATE TABLE teams (
+    team_abbr       VARCHAR(5) PRIMARY KEY,
+    team_name       VARCHAR(100),    -- "Kansas City Chiefs"
+    team_nick       VARCHAR(50),     -- "Chiefs"
+    team_conference VARCHAR(5),      -- 'AFC' or 'NFC'
+    team_division   VARCHAR(15),     -- 'AFC West', 'NFC North', etc.
+    franchise_abbr  VARCHAR(5)       -- canonical current abbr for the franchise
+);
+
+-- PLAYERS: One row per player all-time.
+CREATE TABLE players (
+    id              SERIAL PRIMARY KEY,
+    gsis_id         VARCHAR(20) UNIQUE,
+    full_name       VARCHAR(100),
+    position        VARCHAR(5),      -- QB, RB, WR, TE, K, etc.
+    position_group  VARCHAR(10),
+    current_team_abbr VARCHAR(5),
+    college         VARCHAR(200),
+    draft_year      SMALLINT,
+    draft_round     SMALLINT,
+    draft_pick      SMALLINT
+);
+
+-- GAMES: One row per game, 1999-2025.
+CREATE TABLE games (
+    id              SERIAL PRIMARY KEY,
+    game_id         VARCHAR(30) UNIQUE,  -- "2024_01_KC_BAL"
+    season          SMALLINT,
+    season_type     VARCHAR(5),          -- 'REG' or 'POST'
+    week            SMALLINT,
+    game_date       DATE,
+    home_team_abbr  VARCHAR(5),
+    away_team_abbr  VARCHAR(5),
+    home_score      SMALLINT,
+    away_score      SMALLINT,
+    spread_line     NUMERIC(4,1),
+    total_line      NUMERIC(4,1),
+    overtime        BOOLEAN,
+    roof            VARCHAR(20),
+    surface         VARCHAR(30),
+    temperature_f   SMALLINT
+);

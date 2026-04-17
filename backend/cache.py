@@ -208,6 +208,7 @@ def regenerate_in_background(cache: "QueryCache", engine, question: str):
             logger.info("Background regenerating: %s", question[:60])
             result = engine.ask(question)
             if not result.error:
+                import dataclasses
                 response = {
                     "query_id": result.query_id,
                     "question": result.question,
@@ -218,8 +219,14 @@ def regenerate_in_background(cache: "QueryCache", engine, question: str):
                     "thinking": result.thinking,
                     "analysis": result.analysis,
                     "clarification": result.clarification,
+                    "clarification_options": result.clarification_options,
                     "limitation": result.limitation,
+                    "limitation_alternative": result.limitation_alternative,
                     "charts": result.charts,
+                    "tier": result.tier,
+                    "blocks": result.blocks,
+                    "explorations": result.explorations,
+                    "route": dataclasses.asdict(result.route) if result.route else None,
                     "warning": result.warning,
                     "error": result.error,
                 }

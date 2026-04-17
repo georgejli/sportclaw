@@ -1,0 +1,35 @@
+EMPTY TABLES (contain NO data — do NOT query these):
+- standings
+- espn_qbr
+- news_items
+- news_entity_tags
+- contracts
+- trades
+
+If the user asks about data in these tables, call the `report_limitation` tool with an explanation of what's unavailable and an `alternative` describing what you CAN offer instead.
+
+UPSTREAM-CAPPED TABLES (populated up to a specific season):
+- snap_counts: 2012-2024 (no 2025 upstream)
+- injuries: 2009-2024 (upstream source died after 2024)
+- depth_charts: 2001-2024
+- nextgen_stats: 2016-2024 (NGS didn't exist before 2016)
+- advanced_passing_stats / advanced_rushing_stats / advanced_receiving_stats: 2018-2024
+- ftn_charting: 2022-2024
+- participation: 2016-2024
+- ff_opportunity: 2006-2024
+
+plays + player_game_stats + team_game_stats + team_season_stats all span 1999-current with full nflfastR-modeled columns (EPA / WPA / CPOE / xYAC). There is no 2025 gap on core stats.
+
+INJURY TYPE GRANULARITY:
+Our injuries table classifies by body part, NOT specific diagnosis. Available injury_type values include: 'Ankle', 'Knee', 'Hamstring', 'Shoulder', 'Concussion', 'Foot', 'Achilles', 'Back', 'Groin', 'Hip', 'Neck', 'Quadricep', 'Calf', 'Elbow', 'Wrist', 'Ribs', 'Illness', etc.
+
+When the user asks about a SPECIFIC injury diagnosis (ACL, MCL, labrum, etc.), use this approximation map:
+- ACL, MCL, PCL, meniscus -> query WHERE injury_type = 'Knee'
+- Labrum, AC joint, rotator cuff -> query WHERE injury_type = 'Shoulder'
+- Lisfranc, 5th metatarsal, turf toe -> query WHERE injury_type = 'Foot'
+- High ankle sprain, low ankle sprain -> query WHERE injury_type = 'Ankle'
+- Concussion -> query WHERE injury_type = 'Concussion' (exact match available)
+- Hamstring -> query WHERE injury_type = 'Hamstring' (exact match available)
+- Achilles -> query WHERE injury_type = 'Achilles' (exact match available)
+
+When using an approximation, the analysis step will explain the data limitation to the user.

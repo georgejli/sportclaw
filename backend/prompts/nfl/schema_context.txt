@@ -1,0 +1,45 @@
+-- SNAP COUNTS: Per-player per-game snap counts. Available 2012-2024 (upstream gap for 2025).
+-- Use to determine which games a player actually played in (offense_snaps > 0 = played).
+-- Essential for "with/without teammate" queries.
+CREATE TABLE snap_counts (
+    player_id       INTEGER REFERENCES players(id),
+    game_id         INTEGER REFERENCES games(id),
+    season          SMALLINT,
+    week            SMALLINT,
+    offense_snaps   SMALLINT,         -- 0 means did not play on offense
+    offense_snap_pct NUMERIC(5,2),    -- percentage of team offense snaps
+    defense_snaps   SMALLINT,
+    defense_snap_pct NUMERIC(5,2),
+    special_teams_snaps SMALLINT,
+    special_teams_snap_pct NUMERIC(5,2),
+    UNIQUE(player_id, game_id)
+);
+-- DATA AVAILABILITY: 2012-2024. No 2025 snap data.
+
+-- INJURIES: Weekly injury reports. Available 2009-2024 (upstream source died after 2024).
+-- report_status values: 'Out' (ruled out), 'Questionable', 'Doubtful', '' (cleared/healthy).
+-- report_status = 'Out' is the most reliable signal for missed games.
+CREATE TABLE injuries (
+    player_id       INTEGER REFERENCES players(id),
+    season          SMALLINT,
+    week            SMALLINT,
+    game_id         INTEGER REFERENCES games(id),  -- often NULL
+    report_status   VARCHAR(20),       -- 'Out', 'Questionable', 'Doubtful', ''
+    injury_type     VARCHAR(100),      -- 'Ankle', 'Hamstring', 'Knee', 'Unknown', etc.
+    UNIQUE(player_id, season, week, injury_type)
+);
+-- DATA AVAILABILITY: 2009-2024. Source died after 2024; no 2025 injury data.
+
+-- DEPTH CHARTS: Weekly starter / backup designations (2001-2024).
+-- Use to answer "who was the starting RB", "was player X a starter in week N", etc.
+
+-- NEXT GEN STATS: NFL tracking data — time to throw, separation, aggressiveness,
+-- rush yards over expected (2016-2024).
+
+-- FF OPPORTUNITY: expected vs actual fantasy points per player per week (2006+).
+-- Use for "unlucky" / "due for regression" queries. _exp columns are expected
+-- values; _diff columns are (actual - expected).
+-- Columns: player_id, season, week, posteam, position, pass_fantasy_points,
+-- rec_fantasy_points, rush_fantasy_points, pass_fantasy_points_exp,
+-- rec_fantasy_points_exp, rush_fantasy_points_exp, total_fantasy_points,
+-- total_fantasy_points_exp, total_fantasy_points_diff, etc.
